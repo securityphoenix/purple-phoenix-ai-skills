@@ -9,8 +9,8 @@
     {
       "name": "purple-security",
       "source": "./plugins/purple-security",
-      "description": "Phoenix Purple security scanning and remediation guidance: /purple-scan (9 scan domains + per-finding fix guidance), /purple-graph-navigator (call graph, entry points, blast radius) and /purple-dev-flow (index-then-scan developer loop).",
-      "version": "1.1.0",
+      "description": "Phoenix Purple security scanning and remediation guidance: /purple-scan (9 scan domains + per-finding fix guidance), /purple-graph-navigator (call graph, entry points, blast radius), /purple-dev-flow (index-then-scan developer loop) and /purple-quantum-check (P-256 deadline and post-quantum crypto audit of a repo and its live site).",
+      "version": "1.2.0",
       "category": "security",
       "license": "MIT",
       "homepage": "https://phoenix.security",
@@ -25,7 +25,14 @@
         "container-scanning",
         "remediation",
         "exploit-hunt",
-        "code-intelligence"
+        "code-intelligence",
+        "post-quantum",
+        "pqc",
+        "p-256",
+        "rsa-2048",
+        "tls",
+        "x25519mlkem768",
+        "crypto-inventory"
       ]
     }
   ]

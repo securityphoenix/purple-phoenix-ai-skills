@@ -1,0 +1,21 @@
+# Test bed: a weak TLS site ("vulnsite") and the probe API that scans it.
+#   probe   -> http://localhost:8080/api/pq-scan?host=vuln.example.com&port=8443
+#   vulnsite is only reachable inside the compose network (alias vuln.example.com).
+services:
+  vulnsite:
+    build: .
+    command: node vuln-server.js
+    networks:
+      default:
+        aliases: [vuln.example.com]
+  probe:
+    build: .
+    command: node probe-server.js
+    environment:
+      PQ_ALLOW_PRIVATE: "1"
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [vulnsite]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      retries: 20

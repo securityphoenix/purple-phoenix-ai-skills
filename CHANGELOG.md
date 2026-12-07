@@ -9,6 +9,24 @@ The version here tracks the **skills and plugin**, not the Phoenix Purple backen
 
 ---
 
+## [1.2.0] — 2026-12-07
+
+### Added
+
+- **`purple-quantum-check` skill.** Finds deprecated and at-risk cryptography before the P-256
+  deadline. Chrome and Edge stop trusting certificate chains with an ECDSA P-256 CA key on
+  15 March 2027.
+  - **Repo audit** (`pq_repo_audit.py`): P-256 CA and leaf certificates, ES256 JWTs, ECDH P-256,
+    standalone X25519, Ed25519, RSA-2048 and RSA-1024, TLS 1.0/1.1, static-RSA and 3DES suites,
+    and committed private keys. Findings come in rotation order with a fix for each. A
+    `--fail-on deadline` flag turns it into a pre-merge gate.
+  - **Live probe check** (`pq_probe_check.py`): proves a quantum-readiness probe API is reachable
+    on Vercel, Kinsta, Netlify or behind Cloudflare, names the reason when it is not (login wall,
+    WAF challenge, wrong path, timeout), then reports the served chain, negotiated key exchange,
+    TLS versions and legacy suites of the target site.
+  - **Docker test bed**: a deliberately weak TLS site, the probe API and a sample repo, with one
+    script that tests both modes.
+
 ## [1.1.0] — 2026-09-08
 
 First public release of the Purple skills as a standalone, installable package.

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# End-to-end test of the skill's two scripts. Needs python3, openssl and (for part 2) docker compose.
+#   ./run-tests.sh            both parts
+#   SKIP_DOCKER=1 ./run-tests.sh   part 1 only
+set -uo pipefail
+cd "$(dirname "$0")"
+S=../scripts; fail=0
+ok()  { echo "PASS $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+has() { grep -q "$2" <<<"$1" && ok "$3" || bad "$3"; }
+
+echo "== 1. static repo audit =="
+T=$(mktemp -d); trap 'rm -rf "$T"; [ -z "${SKIP_DOCKER:-}" ] && docker compose down -v >/dev/null 2>&1' EXIT
+cp -R sample-site "$T/site"
+# runtime fixtures: a private key and a P-256 CA cert. Generated here so nothing secret is committed.
+openssl ecparam -name prime256v1 -genkey -noout -out "$T/site/deploy.key" 2>/dev/null
+openssl req -new -x509 -key "$T/site/deploy.key" -subj /CN=p256-ca -days 2 -addext basicConstraints=critical,CA:TRUE -out "$T/site/ca.crt" 2>/dev/null
+J=$(python3 -I $S/pq_repo_audit.py "$T/site" --json); rc=$?
+[ $rc -eq 1 ] && ok "exit 1 on high+ findings" || bad "exit code was $rc"
+for r in PQ-KEY-LEAK PQ-P256-CERT PQ-P256-NAME PQ-ES256 PQ-ED25519 PQ-RSA-2048 PQ-TLS-OLD PQ-LEGACY-CIPHER PQ-NO-HYBRID PQ-EDGE-MANAGED; do
+  has "$J" "\"$r\"" "rule $r fires"
+done
+has "$J" '"deadline"' "P-256 CA cert is a deadline finding"
+grep -q 'EC PRIVATE KEY' <<<"$J" && bad "key material leaked into report" || ok "report never echoes key text"
+python3 -I $S/pq_repo_audit.py "$T" --exclude site >/dev/null; [ $? -eq 0 ] && ok "clean dir exits 0" || bad "clean dir not 0"
+
+[ -n "${SKIP_DOCKER:-}" ] && { exit $fail; }
+echo "== 2. live probe through docker =="
+docker compose up -d --build >/dev/null 2>&1 || { bad "docker compose up"; exit 1; }
+for i in $(seq 1 40); do curl -fs localhost:8080/healthz >/dev/null && break; sleep 2; done
+A=http://localhost:8080/api/pq-scan
+O=$(python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --json); rc=$?
+[ $rc -eq 3 ] && ok "weak host exits 3" || bad "weak host exit was $rc"
+has "$O" '"diagnosis": "ok"' "API reachable and contract valid"
+has "$O" '"p256_ca": true' "P-256 CA detected in served chain"
+has "$O" '"tls_1_0_1_1": true' "TLS 1.0/1.1 accepted detected"
+has "$O" '"static_rsa": true' "static RSA detected"
+has "$O" '"grade": "[DF]"' "weak host graded D or F"
+python3 -I $S/pq_probe_check.py --api http://localhost:8080/nope --host vuln.example.com | grep -q 'wrong-path' && ok "wrong path diagnosed" || bad "wrong path"
+python3 -I $S/pq_probe_check.py --api http://localhost:1/api/pq-scan --host vuln.example.com | grep -q 'unreachable' && ok "closed port diagnosed" || bad "closed port"
+python3 -I $S/pq_probe_check.py --api http://localhost:8080/healthz --host vuln.example.com | grep -q 'not-json' && ok "non-JSON diagnosed" || bad "non-json"
+python3 -I $S/pq_probe_check.py --api $A --host not_a_host | grep -q 'bad-request' && ok "bad host rejected" || bad "bad host"
+exit $fail

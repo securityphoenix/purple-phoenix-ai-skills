@@ -76,7 +76,7 @@ NIST says the post-quantum standards ML-KEM (FIPS 203), ML-DSA (FIPS 204) and SL
 remain safe. Deploy the hybrid key exchange X25519MLKEM768 (RFC 10024).
 
 `purple-quantum-check` tells you, for your own code and your own website, which of those dates
-applies and what to rotate first.
+applies and what to rotate first. Full guide: [skill README](plugins/purple-security/skills/purple-quantum-check/README.md).
 
 - 📖 Read the analysis: [Is RSA-2048 Broken? No. But P-256 Has a Deadline](https://phoenix.security/blog/is-rsa-2048-broken-p256-deadline/) — Phoenix Security
 - ▶️ Watch the walkthrough: <https://youtu.be/CLo-jAIlRoU>

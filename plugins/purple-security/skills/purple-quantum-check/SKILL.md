@@ -128,7 +128,8 @@ For leaked keys, hand over to `purple-scan` (`scan_secret`) for full secret cove
 
 ## Test bed
 
-`testbed/` holds a Docker test you can run before trusting the skill:
+`testbed/` holds a Docker test you can run before trusting the skill. It ships in the public repository
+(<https://github.com/securityphoenix/purple-phoenix-ai-skills>), not in the files installed into a project:
 
 - `vulnsite`: a TLS server with a P-384 root → P-256 intermediate → RSA-2048 leaf, TLS 1.0, static RSA and CBC-SHA1 on. Keys are generated inside the container at start.
 - `probe`: the probe API on `http://localhost:8080/api/pq-scan`.

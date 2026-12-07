@@ -5,7 +5,7 @@ how most people will get it.
 
 ## Option 1 — the marketplace (default, no release step)
 
-`claude plugin marketplace add securityphoenix/purple-skills` tracks the **default branch**. A
+`claude plugin marketplace add securityphoenix/purple-phoenix-ai-skills` tracks the **default branch**. A
 merge to `main` is a release: the next time a customer runs
 `claude plugin marketplace update phoenix-purple`, they get it.
 

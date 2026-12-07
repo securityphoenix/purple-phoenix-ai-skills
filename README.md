@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/securityphoenix/purple-skills/actions/workflows/validate.yml"><img src="https://github.com/securityphoenix/purple-skills/actions/workflows/validate.yml/badge.svg" alt="Validate"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-1.2.0-8B5CF6" alt="Changelog"></a>
+  <a href="https://github.com/securityphoenix/purple-phoenix-ai-skills/actions/workflows/validate.yml"><img src="https://github.com/securityphoenix/purple-phoenix-ai-skills/actions/workflows/validate.yml/badge.svg" alt="Validate"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-1.2.1-8B5CF6" alt="Changelog"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8B5CF6" alt="MIT licensed"></a>
 </p>
 
@@ -204,7 +204,7 @@ Pick your assistant.
 Claude Code can install the skills as a plugin, in two commands:
 
 ```bash
-claude plugin marketplace add securityphoenix/purple-skills
+claude plugin marketplace add securityphoenix/purple-phoenix-ai-skills
 claude plugin install purple-security@phoenix-purple
 ```
 
@@ -220,7 +220,7 @@ Then connect the scanner. Copy [`mcp/claude-code.mcp.json`](mcp/claude-code.mcp.
 in your project root:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/securityphoenix/purple-skills/main/mcp/claude-code.mcp.json -o .mcp.json
+curl -fsSL https://raw.githubusercontent.com/securityphoenix/purple-phoenix-ai-skills/main/mcp/claude-code.mcp.json -o .mcp.json
 ```
 
 It reads `PHX_BASE_URL` and `PHX_MCP_TOKEN` from your environment, so there is nothing to edit and
@@ -236,9 +236,9 @@ Cursor does not install Claude Code plugins. Copy the skills in by hand:
 
 ```bash
 mkdir -p .cursor/skills
-curl -fsSL https://github.com/securityphoenix/purple-skills/archive/refs/heads/main.tar.gz \
+curl -fsSL https://github.com/securityphoenix/purple-phoenix-ai-skills/archive/refs/heads/main.tar.gz \
   | tar -xz --strip-components=4 -C .cursor/skills \
-    purple-skills-main/plugins/purple-security/skills
+    purple-phoenix-ai-skills-main/plugins/purple-security/skills
 ```
 
 ### VS Code
@@ -309,7 +309,7 @@ it.
 
 ## Support
 
-- Issues with these skills: [open an issue](https://github.com/securityphoenix/purple-skills/issues)
+- Issues with these skills: [open an issue](https://github.com/securityphoenix/purple-phoenix-ai-skills/issues)
 - Phoenix Purple product: <https://phoenix.security>
 
 ---

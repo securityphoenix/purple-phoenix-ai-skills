@@ -9,6 +9,14 @@ The version here tracks the **skills and plugin**, not the Phoenix Purple backen
 
 ---
 
+## [1.2.1] — 2026-12-07
+
+### Fixed
+
+- **Links and install commands pointed at the old repository name.** The repository is now
+  `securityphoenix/purple-phoenix-ai-skills`. The Cursor install command extracted a folder that
+  no longer exists, so it copied nothing. Every link and command now uses the current name.
+
 ## [1.2.0] — 2026-12-07
 
 ### Added

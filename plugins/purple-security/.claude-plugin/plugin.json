@@ -1,14 +1,14 @@
 {
   "name": "purple-security",
   "displayName": "Phoenix Purple — Security Scanning",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Run Phoenix Purple security scans (SAST, SCA, secrets, IaC, container, zero-day, assessment, exploit hunt) from your assistant, read findings back, and get per-finding remediation guidance — over MCP, with a REST fallback, and audit a repo and its live site for deprecated cryptography before the P-256 deadline (15 March 2027).",
   "author": {
     "name": "Phoenix Security",
     "url": "https://phoenix.security"
   },
   "homepage": "https://phoenix.security",
-  "repository": "https://github.com/securityphoenix/purple-skills",
+  "repository": "https://github.com/securityphoenix/purple-phoenix-ai-skills",
   "license": "MIT",
   "keywords": [
     "security",

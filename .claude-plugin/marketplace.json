@@ -1,6 +1,6 @@
 {
   "name": "phoenix-purple",
-  "description": "Phoenix Security's Purple plugins for Claude Code — security scanning across nine domains, per-finding remediation guidance, and knowledge-graph code navigation, all driven through the Phoenix MCP endpoints.",
+  "description": "Phoenix Security's Purple skills for AI coding assistants: security scanning across nine domains, per-finding remediation guidance and knowledge-graph code navigation over the Phoenix MCP endpoints, plus purple-quantum-check, a free, standalone audit of a repo and its live website for P-256 and other deprecated cryptography before Chrome and Edge distrust P-256 CA keys on 15 March 2027.",
   "owner": {
     "name": "Phoenix Security",
     "url": "https://phoenix.security"
@@ -9,12 +9,12 @@
     {
       "name": "purple-security",
       "source": "./plugins/purple-security",
-      "description": "Phoenix Purple security scanning and remediation guidance: /purple-scan (9 scan domains + per-finding fix guidance), /purple-graph-navigator (call graph, entry points, blast radius), /purple-dev-flow (index-then-scan developer loop) and /purple-quantum-check (P-256 deadline and post-quantum crypto audit of a repo and its live site).",
-      "version": "1.2.0",
+      "description": "Four skills: /purple-scan (9 scan domains + per-finding fix guidance), /purple-graph-navigator (call graph, entry points, blast radius), /purple-dev-flow (index-then-scan loop), and /purple-quantum-check (repo and live-site audit for the P-256 CA deadline, ES256, RSA, old TLS and leaked keys; no Phoenix tenant needed).",
+      "version": "1.2.1",
       "category": "security",
       "license": "MIT",
       "homepage": "https://phoenix.security",
-      "repository": "https://github.com/securityphoenix/purple-skills",
+      "repository": "https://github.com/securityphoenix/purple-phoenix-ai-skills",
       "keywords": [
         "security",
         "sast",

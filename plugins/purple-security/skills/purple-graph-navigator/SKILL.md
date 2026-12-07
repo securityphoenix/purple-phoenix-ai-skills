@@ -196,5 +196,5 @@ BASE="${PURPLE_BASE_URL:?set PURPLE_BASE_URL to your Phoenix tenant URL}"
 ## Related References
 
 - Security scanning: use the `/purple-scan` skill (`phoenix-security` server)
-- Setup and troubleshooting: <https://github.com/securityphoenix/purple-skills>
+- Setup and troubleshooting: <https://github.com/securityphoenix/purple-phoenix-ai-skills>
 - Phoenix Purple: <https://phoenix.security>

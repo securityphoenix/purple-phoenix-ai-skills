@@ -11,7 +11,8 @@ SEV = {"info": 0, "low": 1, "medium": 2, "high": 3, "deadline": 4, "critical": 5
 # category -> rotation order from the Phoenix post (1 = rotate first)
 ORDER = {"leaked-key": 1, "p256-chain": 2, "p256-leaf": 3, "signing": 4, "es256-jwt": 5,
          "ssh": 6, "tls-legacy": 7, "rsa": 8, "eddsa": 9, "p256-use": 3, "protocol-bound": 10, "no-hybrid": 11, "edge": 12}
-SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".venv", "venv", "__pycache__", ".next", "target"}
+# purple-quantum-check: skip this skill itself when it is installed into the audited project
+SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".venv", "venv", "__pycache__", ".next", "target", "purple-quantum-check"}
 SKIP_FILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock", "go.sum"}
 MAX_BYTES = 1_000_000
 PEM = "-----" + "BEGIN "  # built in pieces so this file never looks like a committed key

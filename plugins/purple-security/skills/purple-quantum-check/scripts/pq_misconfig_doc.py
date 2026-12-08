@@ -13,6 +13,9 @@ C_LIKE = (".c", ".h", ".cc", ".cpp", ".java", ".js", ".ts", ".go", ".rs", ".swif
           ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".kts", ".dart", ".m", ".mm", ".scss", ".less", ".groovy",
           ".vue", ".svelte")
 # In these files `<!-- ... -->` is a comment and may span lines.
+# A `/*` starts a comment only at the line start, after white space, or after one of these
+# (so `build/*`, `/api/*`, `src/**/*` and `a./*` are code, not comment openers).
+OPEN_AFTER = ";{}(),=[!&|?+"
 MARKUP = (".xml", ".vue", ".svelte", ".jsx", ".tsx", ".xhtml", ".svg")
 
 
@@ -67,7 +70,8 @@ class DocTracker:
                 code = True
                 j += 2 if c == "\\" else 1
                 q = None if c == q else q
-            elif line.startswith("/*", j) or (self.markup and line.startswith("<!--", j)):
+            elif (line.startswith("/*", j) and (j == 0 or line[j - 1].isspace() or line[j - 1] in OPEN_AFTER)) \
+                    or (self.markup and line.startswith("<!--", j)):
                 ml = line[j] == "<"
                 seen, j = True, self._open(line, j + (4 if ml else 2), "-->" if ml else "*/", self.markup if ml else self.clike)
                 if j < 0:

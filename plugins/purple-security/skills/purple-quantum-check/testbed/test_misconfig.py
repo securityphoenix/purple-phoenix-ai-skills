@@ -293,6 +293,18 @@ class FalsePositives(unittest.TestCase):
                       "<!--\nx\n-->\n<curve>X25519Kyber768Draft00</curve>\n", "<!-- open\n<env>GODEBUG=tlsmlkem=0</env>\n"):
                 self.assertTrue(no_high(t, "a." + ext), (ext, t))
         self.assertTrue(no_high("<!-- GODEBUG=tlsmlkem=0 -->\n", "a.yaml"))
+    def test_path_glob_does_not_open_a_block(self):
+        cases = [("vars/deploy.groovy", 'def call() {\n  sh """\n    rm -rf build/*\n    export GODEBUG=tlsmlkem=0\n  """\n}\n/** helper */\n', 4),
+                 ("build.gradle.kts", 'val s = """\n  cp out/* /dst\n  GODEBUG=tlsmlkem=0\n"""\n/** x */\n', 3),
+                 ("App.vue", '<template>\n<p>Routes like /api/* are proxied</p>\n</template>\n<script>\nprocess.env.GODEBUG = "tlsmlkem=0"\n'
+                  '</script>\n<style>\n/* c */\n</style>\n', 5),
+                 ("a.js", 'const s = `\n rm build/*\n`;\nprocess.env.GODEBUG = "tlsmlkem=0";\n/** x */\n', 4),
+                 ("b.gradle.kts", 'val s = """\n  src/**/*.kt\n  GODEBUG=tlsmlkem=0\n"""\n/** x */\n', 3)]
+        for rel, t, n in cases:
+            self.assertEqual([x["line"] for x in no_high(t, rel)], [n], rel)
+        for o in ("/**", "  /*", "x = 1; /*", "x = 1;/*", "foo(/*", "f(a,/*", "{/*", "a =/*", "  /* a */ /*"):
+            t = o + "\nRemoved X25519Kyber768Draft00.\nGODEBUG=tlsmlkem=0\n*/\n"
+            self.assertEqual(no_high(t, "a.js"), [], o)
     def test_unclosed_block_ends_after_200_lines(self):
         t = "/* open\n" + "x\n" * 205 + "GODEBUG=tlsmlkem=0\n/* y */\n"
         self.assertTrue(no_high(t, "x.go"))

@@ -26,6 +26,13 @@ class GroupLists(unittest.TestCase):
         self.assertEqual(rules("tls.createServer({ ecdhCurve: 'X25519:P-256' })\n", "s.js"), ["PQ-GROUPS-NO-HYBRID"])
         self.assertEqual(rules("ctx.set_ecdh_curve('prime256v1')\n", "s.py"), ["PQ-GROUPS-NO-HYBRID"])
         self.assertEqual(rules("jdk.tls.namedGroups=x25519,secp256r1\n", "java.security"), ["PQ-GROUPS-NO-HYBRID"])
+    def test_java_system_property_in_jvm_options(self):
+        bad = ["PQ-GROUPS-NO-HYBRID"]
+        self.assertEqual(rules('JAVA_OPTS="-Djdk.tls.namedGroups=x25519,secp256r1"\n', "jvm.sh"), bad)
+        self.assertEqual(rules('ENV JAVA_TOOL_OPTIONS="-Djdk.tls.namedGroups=x25519,secp256r1"\n', "Dockerfile"), bad)
+        self.assertEqual(rules('value: "-Djdk.tls.namedGroups=x25519,secp256r1"\n', "deploy.yaml"), bad)
+        self.assertEqual(rules("-Djdk.tls.namedGroups=X25519MLKEM768,x25519\n", "jvm.options"), [])
+        self.assertEqual(rules("-Djdk.tls.namedGroups=$GROUPS\n", "jvm.options"), [])
     def test_go_multiline_block(self):
         go = "cfg := &tls.Config{\n  CurvePreferences: []tls.CurveID{\n    tls.X25519,\n    tls.CurveP256,\n  },\n}\n"
         found, owned = scan_text("s.go", go)

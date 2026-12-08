@@ -32,6 +32,21 @@ GO_BLOCK = re.compile(r"\bCurvePreferences\s*[:=]+\s*\[\]\s*tls\.CurveID\s*\{")
 YAML_KEY = re.compile(r"^(\s*)(?:ecdhCurves|ecdh_curves|curvePreferences)\s*:\s*(?:#.*)?$")
 YAML_ITEM = re.compile(r"^(\s*)-\s+(.*)$")
 
+GODEBUG_OFF = re.compile(r"(?i)\bGODEBUG\b.*?\b(?:tlsmlkem|tlskyber)=0(?!\d)")
+# Max version below TLS 1.3 (one regex per supported config form).
+TLS_MAX = [
+    re.compile(r"\bMaxVersion\s*:\s*tls\.VersionTLS1[012]\b"),
+    re.compile(r"""\bmaxVersion\s*:\s*['"]TLSv1(?:\.[012])?['"]"""),
+    re.compile(r"\bmaximum_version\s*=\s*ssl\.TLSVersion\.TLSv1(?:_[12])?\b"),
+    re.compile(r"\bssl-max-ver\s+TLSv1(?:\.[012])?\b"),
+    re.compile(r"(?i)\btlsMaxProtocolVersion\s*:\s*TLSV1(?:_[012])?\b"),
+    re.compile(r"(?i)\btls_maximum_protocol_version\s*:\s*TLSv1(?:_[012])?\b"),
+    re.compile(r"""\btls_1_3\s*=\s*['"]off['"]"""),
+    re.compile(r"--tls-max-v1\.[012]\b"),
+]
+# nginx and Apache protocol lists: bad when TLS 1.2 is there and TLS 1.3 is not.
+TLS_LIST = re.compile(r"(?i)^\s*(?:ssl_protocols|SSLProtocol)\s+(.+)$")
+
 
 def finding(rule, category, severity, rel, line, match, message, fix):
     return {"rule": rule, "severity": severity, "category": category, "file": rel,
@@ -156,6 +171,27 @@ def _judge(rel, n, match, tokens):
     return []
 
 
+def _tls_off(line):
+    m = TLS_LIST.match(line)
+    if m:
+        v = m.group(1)
+        return "TLSv1.2" in v and "TLSv1.3" not in v and "$" not in v
+    return any(rx.search(line) for rx in TLS_MAX)
+
+
+def _switches(rel, n, line):
+    out = []
+    if GODEBUG_OFF.search(line):
+        out.append(finding("PQ-MLKEM-DISABLED", "pq-disabled", "high", rel, n, line.strip(),
+                           "GODEBUG turns off hybrid post-quantum key exchange in Go.",
+                           "Remove tlsmlkem=0 / tlskyber=0. Go 1.24+ offers X25519MLKEM768 by default."))
+    if _tls_off(line):
+        out.append(finding("PQ-TLS13-OFF", "pq-disabled", "medium", rel, n, line.strip(),
+                           "TLS 1.3 is off or capped. Hybrid post-quantum key exchange needs TLS 1.3.",
+                           "Allow TLS 1.3 (keep TLS 1.2 as fallback if clients need it)."))
+    return out
+
+
 def scan_text(rel, text):
     """Return (findings, owned_line_numbers) for one file."""
     out, owned = [], set()
@@ -164,7 +200,10 @@ def scan_text(rel, text):
         owned |= cov
         out.extend(_judge(rel, first, lines[first - 1].strip(), toks))
     for n, line in enumerate(lines, 1):
-        if n in owned or len(line) > 2000:
+        if len(line) > 2000 or COMMENT.match(line):
+            continue
+        out.extend(_switches(rel, n, line))
+        if n in owned:
             continue
         toks = parse_groups(line, rel)
         if toks:

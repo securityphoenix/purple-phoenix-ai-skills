@@ -64,6 +64,25 @@ class GroupLists(unittest.TestCase):
         self.assertEqual(rules("Curves = load()\n", "s.py"), [])
 
 
+class OffSwitches(unittest.TestCase):
+    def test_godebug_kill_switch(self):
+        for t in ("GODEBUG=tlsmlkem=0\n", 'ENV GODEBUG="http2client=0,tlsmlkem=0"\n', "GODEBUG: tlskyber=0\n"):
+            self.assertEqual(rules(t, "Dockerfile"), ["PQ-MLKEM-DISABLED"], t)
+        self.assertEqual(rules("GODEBUG=tlsmlkem=1\n", ".env"), [])
+    def test_tls13_off(self):
+        cases = {"nginx.conf": "ssl_protocols TLSv1.2;\n", "s.go": "MaxVersion: tls.VersionTLS12,\n",
+                 "s.js": "maxVersion: 'TLSv1.2'\n", "s.py": "ctx.maximum_version = ssl.TLSVersion.TLSv1_2\n",
+                 "haproxy.cfg": "ssl-default-bind-options ssl-max-ver TLSv1.2\n", "gw.yaml": "tlsMaxProtocolVersion: TLSV1_2\n",
+                 "envoy.yaml": "tls_maximum_protocol_version: TLSv1_2\n", "cf.tf": 'tls_1_3 = "off"\n',
+                 "httpd.conf": "SSLProtocol -all +TLSv1.2\n", "start.sh": "node --tls-max-v1.2 server.js\n"}
+        for rel, t in cases.items():
+            self.assertIn("PQ-TLS13-OFF", rules(t, rel), rel)
+    def test_tls13_on_is_clean(self):
+        self.assertEqual(rules("ssl_protocols TLSv1.2 TLSv1.3;\n", "nginx.conf"), [])
+        self.assertEqual(rules("SSLProtocol -all +TLSv1.2 +TLSv1.3\n", "httpd.conf"), [])
+        self.assertEqual(rules('tls_1_3 = "on"\n', "cf.tf"), [])
+
+
 class Helpers(unittest.TestCase):
     def test_classify(self):
         c = pq_misconfig.classify

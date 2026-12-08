@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import re
 
+from pq_misconfig_doc import DocTracker, is_prose
+
 COMMENT = re.compile(r"^\s*(?:#|//|;)")
 SPLIT = re.compile(r"""[:,\s'"\[\]{}]+""")
 CURVE_ALIAS = {"curvep256": "P-256", "curvep384": "P-384", "curvep521": "P-521"}
@@ -17,7 +19,6 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 PURE_MLKEM = re.compile(r"(?i)ml-?kem-?(?:512|768|1024)")
 # A value only counts as a group list when one token is a known group name.
 KNOWN_GROUP = re.compile(r"(?i)x25519|x448|p-?(?:256|384|521)$|secp\d|sect\d|prime\d+v1|ffdhe|brainpool|curvesm2|mlkem|ml-kem|kyber")
-PROSE = (".md", ".rst", ".txt", ".adoc")
 
 # (regex, group index of the value). Applied to one line.
 SINGLE = [
@@ -464,8 +465,8 @@ def scan_text(rel, text):
     """Return (findings, owned_line_numbers) for one file."""
     out, owned = [], set()
     lines = split_lines(text)
-    prose = rel.lower().endswith(PROSE)  # prose: claim and group-list rules only
-    st = {}
+    prose = is_prose(rel)  # prose: claim and group-list rules only
+    st, docs = {}, DocTracker(rel)
     for first, toks, cov in list_blocks(text):
         owned |= cov
         out.extend(_judge(rel, first, lines[first - 1].strip(), toks))
@@ -473,12 +474,14 @@ def scan_text(rel, text):
         if len(line) > 2000:
             continue
         out.extend(_claim(rel, n, line))
+        is_doc = docs.step(line)
         if not prose:
             out.extend(_go_debug(rel, n, line, st))
         if COMMENT.match(line):
             continue
         if not prose:
-            out.extend(_switches(rel, n, line) + _wrong(rel, n, line) + _runtime_line(rel, n, line))
+            hits = _switches(rel, n, line) + _wrong(rel, n, line)  # a doc comment never gives HIGH
+            out.extend([f for f in hits if not (is_doc and f["severity"] == "high")] + _runtime_line(rel, n, line))
         if n in owned:
             continue
         toks = parse_groups(line, rel)

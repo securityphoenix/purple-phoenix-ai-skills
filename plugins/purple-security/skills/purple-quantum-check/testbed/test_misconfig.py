@@ -200,6 +200,35 @@ class FalsePositives(unittest.TestCase):
                  ("README.md", "Signatures: Dilithium3 (now ML-DSA-65).\n")]
         for rel, t in cases:
             self.assertEqual(no_high(t, rel), [], (rel, t))
+    def test_doc_text_and_doc_comments_are_not_high(self):
+        d, g = "Removed X25519Kyber768Draft00.", "set GODEBUG=tlsmlkem=0 here"
+        cases = [("docs/tls.mdx", d + "\n" + g + "\n"), ("site/faq.html", "<p>" + d + "</p>\n<p>" + g + "</p>\n"),
+                 ("NOTES.markdown", d + "\n"), ("x.ipynb", '"GODEBUG=tlsmlkem=0"\n'),
+                 ("locales/en.json", '{"a": "Remove X25519Kyber768Draft00 from your config"}\n'),
+                 ("a/i18n/de.json", '{"a": "GODEBUG=tlsmlkem=0"}\n'), ("p.tex", d + "\n"), ("p.org", g + "\n"),
+                 ("src/tls.js", "/**\n * Older peers used X25519Kyber768Draft00; we dropped it.\n */\n"),
+                 ("x.java", " * Removed X25519Kyber768Draft00 support.\n"),
+                 ("tls.py", '"""Old servers needed GODEBUG=tlsmlkem=0 in their env."""\n'),
+                 ("tls.py", 'def f():\n    """\n    Needed GODEBUG=tlsmlkem=0 once.\n    """\n'),
+                 ("x.go", "/*\nGODEBUG=tlsmlkem=0 was needed\n*/\n"), ("x.html", "<!-- GODEBUG=tlsmlkem=0 -->\n")]
+        for rel, t in cases:
+            self.assertEqual(no_high(t, rel), [], (rel, t))
+    def test_doc_comment_claim_still_runs(self):
+        self.assertEqual(rules("/*\n * Ed25519 is quantum-safe.\n */\n", "x.go"), ["PQ-FALSE-CLAIM"])
+    def test_real_config_after_comment_lines_stays_high(self):
+        g = "GODEBUG=tlsmlkem=0\n"
+        cases = [("Dockerfile", "/* x */\nENV " + g), ("runtime.env", "/* x */\n" + g), ("runtime.env", 'A="a/*b"\n' + g),
+                 ("Dockerfile", "/*\nENV " + g), ("d.yaml", "# note /* x\n/* open\nenv:\n  - name: GODEBUG\n    value: tlsmlkem=0\n"),
+                 ("k.yaml", 'p: "a/*b"\nenv:\n  - name: GODEBUG\n    value: "tlsmlkem=0"\n'),
+                 ("x.go", "/* x */\nos.Setenv(\"GODEBUG\", \"tlsmlkem=0\")\n"), ("x.go", 'a := "a/*b"\n' + g),
+                 ("x.go", "f() /* x */\n" + g), ("x.go", "/* a */ /* b */\n" + g),
+                 ("tls.py", '"""one line"""\nos.environ["GODEBUG"] = "tlsmlkem=0"\n'),
+                 ("x.go", '/* c */\nvar x = "X25519Kyber768Draft00"\n')]
+        for rel, t in cases:
+            self.assertTrue([f for f in no_high(t, rel)], (rel, t))
+    def test_json_outside_locale_dirs_stays_code(self):
+        self.assertTrue(no_high('{"a": "X25519Kyber768Draft00"}\n', "package.json"))
+        self.assertTrue(no_high('GODEBUG=tlsmlkem=0\n', "config/app.json"))
     def test_library_reference_is_one_info(self):
         f = scan_text("x.py", "from pqcrypto.kem import kyber512\n")[0]
         self.assertEqual([(x["rule"], x["severity"]) for x in f], [("PQ-DRAFT-NAME", "info")])

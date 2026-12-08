@@ -41,6 +41,10 @@ grep -q 'EC PRIVATE KEY' <<<"$J" && bad "key material leaked into report" || ok 
 python3 -I $S/pq_repo_audit.py "$T" --exclude site >/dev/null; [ $? -eq 0 ] && ok "clean dir exits 0" || bad "clean dir not 0"
 mkdir "$T/prose"; printf 'ML-KEM (formerly CRYSTALS-Kyber) replaced Kyber.\nAs a last resort set `GODEBUG=tlsmlkem=0` for old peers.\n' > "$T/prose/README.md"
 python3 -I $S/pq_repo_audit.py "$T/prose" >/dev/null; [ $? -eq 0 ] && ok "Kyber prose and GODEBUG tip in README exit 0 (default --fail-on)" || bad "prose README gave a high finding"
+printf 'Chrome 131 removed X25519Kyber768Draft00.\nSet GODEBUG=tlsmlkem=0 as a last resort.\n' > "$T/prose/tls.mdx"
+printf '{"a": "Remove X25519Kyber768Draft00 from your config"}\n' > "$T/prose/en.json"; mkdir "$T/prose/locales"; mv "$T/prose/en.json" "$T/prose/locales/en.json"
+printf '/**\n * Older peers used X25519Kyber768Draft00.\n */\n' > "$T/prose/tls.js"
+python3 -I $S/pq_repo_audit.py "$T/prose" >/dev/null; [ $? -eq 0 ] && ok "mdx, i18n json and JSDoc mentions exit 0" || bad "doc text gave a high finding"
 
 [ -n "${SKIP_DOCKER:-}" ] && { exit $fail; }
 echo "== 2. live probe through docker =="

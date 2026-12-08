@@ -20,8 +20,8 @@ The version here tracks the **skills and plugin**, not the Phoenix Purple backen
   settings that switch post-quantum off or set it wrongly: group lists with no hybrid group,
   Go switches (`GODEBUG`, `//go:debug`, `go.mod`, k8s), TLS 1.3 off, Kyber draft names, pure ML-KEM, a classical group before the
   hybrid, ML-DSA on public TLS, old Go, Node (22.20+ or 24.5+ needed) and OpenSSL versions, edge-to-origin hops and false
-  quantum-safe claims. Prose files (`.md`, `.rst`, `.txt` and similar) and doc comments get no
-  high-severity findings.
+  quantum-safe claims. The misconfiguration checks skip prose files (`.md`, `.rst`, `.txt` and
+  similar) and doc comments, except for group lists and false claims.
 - **`COMPATIBILITY.md`**: which clients send `X25519MLKEM768`, who the P-256 CA rule affects and
   what the scripts need.
 

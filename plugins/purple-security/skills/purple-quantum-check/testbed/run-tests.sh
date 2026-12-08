@@ -31,6 +31,9 @@ C=$(python3 -I $S/pq_repo_audit.py iac-clean --json --fail-on low); rc=$?
 python3 -I test_misconfig.py >/dev/null 2>&1 && ok "misconfig unit tests" || bad "misconfig unit tests"
 M=$(python3 -I $S/pq_repo_audit.py misconfig --json)
 for r in PQ-GROUPS-NO-HYBRID; do has "$M" "\"$r\"" "rule $r fires"; done
+for f in nginx.conf openssl.cnf server.go; do
+  python3 -I -c 'import json,sys; sys.exit(0 if any(x["rule"]=="PQ-GROUPS-NO-HYBRID" and x["file"]==sys.argv[1] for x in json.load(sys.stdin)["findings"]) else 1)' "$f" <<<"$M" && ok "PQ-GROUPS-NO-HYBRID fires on misconfig/$f" || bad "PQ-GROUPS-NO-HYBRID on misconfig/$f"
+done
 python3 -I $S/pq_repo_audit.py pq-clean --fail-on low >/dev/null; [ $? -eq 0 ] && ok "clean PQ config passes --fail-on low" || bad "clean PQ config"
 has "$J" '"deadline"' "P-256 CA cert is a deadline finding"
 grep -q 'EC PRIVATE KEY' <<<"$J" && bad "key material leaked into report" || ok "report never echoes key text"

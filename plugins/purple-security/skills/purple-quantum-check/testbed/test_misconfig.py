@@ -49,6 +49,20 @@ class GroupLists(unittest.TestCase):
     def test_unclosed_go_block_does_not_crash(self):
         scan_text("s.go", "CurvePreferences: []tls.CurveID{\n  tls.X25519,\n")
 
+    def test_openssl_star_question_prefixes(self):
+        self.assertEqual(rules("Groups = *X25519MLKEM768:X25519\n", "openssl.cnf"), [])
+        self.assertEqual(rules("Groups = ?X25519MLKEM768:X25519\n", "openssl.cnf"), [])
+        self.assertEqual(rules("Groups = *X25519:P-256\n", "openssl.cnf"), ["PQ-GROUPS-NO-HYBRID"])
+    def test_removed_token_is_not_present(self):
+        self.assertEqual(rules("Groups = -X25519MLKEM768:X25519\n", "openssl.cnf"), ["PQ-GROUPS-NO-HYBRID"])
+    def test_go_non_literal_lists_are_unknown(self):
+        for body in ("myCurves...", "tls.CurveID(0x11ec), tls.X25519"):
+            found, owned = scan_text("s.go", "CurvePreferences: []tls.CurveID{%s}\n" % body)
+            self.assertEqual(found, [], body)
+            self.assertEqual(owned, {1}, body)
+    def test_non_group_value_in_code_is_unknown(self):
+        self.assertEqual(rules("Curves = load()\n", "s.py"), [])
+
 
 class Helpers(unittest.TestCase):
     def test_classify(self):

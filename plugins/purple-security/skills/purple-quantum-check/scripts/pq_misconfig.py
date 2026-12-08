@@ -13,6 +13,7 @@ COMMENT = re.compile(r"^\s*(?:#|//|;)")
 SPLIT = re.compile(r"""[:,\s'"\[\]{}]+""")
 CURVE_ALIAS = {"curvep256": "P-256", "curvep384": "P-384", "curvep521": "P-521"}
 HYBRID_PREFIX = ("X25519", "SECP256R1", "SECP384R1")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 PURE_MLKEM = re.compile(r"(?i)ml-?kem-?(?:512|768|1024)")
 
 # (regex, group index of the value). Applied to one line.
@@ -48,6 +49,13 @@ def _tokens(raw):
             continue
         if t.lower().startswith("tls."):
             t = t[4:]
+        if t.startswith("-"):  # OpenSSL: removed from the list
+            continue
+        t = t.lstrip("*?+")  # OpenSSL: key-share and tuple markers
+        if not t:
+            continue
+        if not NAME.fullmatch(t):  # a call, a variable spread or other code: not a literal list
+            return None
         out.append(CURVE_ALIAS.get(t.lower(), t))
     return out or None
 
@@ -86,7 +94,7 @@ def _go_block(lines, i):
 
 
 def list_blocks(text):
-    """Multi-line lists: (first_line, tokens, covered_lines), 1-based."""
+    """Multi-line lists: (first_line, tokens or None when unknown, covered_lines), 1-based."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     out, i = [], 0
     while i < len(lines):
@@ -114,7 +122,7 @@ def list_blocks(text):
                 raw = " ".join(items) if items else None
         if raw is not None and end is not None:
             toks = _tokens(raw)
-            if toks:
+            if toks is not None or raw.strip():  # unknown lists are still owned
                 out.append((i + 1, toks, set(range(i + 1, end + 2))))
             i = end + 1
         else:
@@ -138,6 +146,8 @@ def classify(tokens):
 
 
 def _judge(rel, n, match, tokens):
+    if not tokens:
+        return []
     kind = classify(tokens)
     if kind == "classical":
         return [finding("PQ-GROUPS-NO-HYBRID", "pq-disabled", "medium", rel, n, match,

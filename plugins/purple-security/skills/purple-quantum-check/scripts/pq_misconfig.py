@@ -84,6 +84,12 @@ CFN_TG = re.compile(r"AWS::ElasticLoadBalancingV2::TargetGroup")
 CFN_TYPE = re.compile(r"""^\s*["']?Type["']?\s*:""")
 CFN_HTTPS = re.compile(r"""^\s*["']?Protocol["']?\s*:\s*["']?HTTPS\b""")
 
+# Tier 4: "quantum-safe" said about classical crypto. Runs on comments and .md files too.
+CLAIM = re.compile(r"(?i)quantum[- ]?(?:safe|resistant|proof|secure)")
+CLASSICAL = re.compile(r"(?i)\b(?:Ed25519|Ed448|RSA|ECDSA|P-(?:256|384|521)|secp\d+r1|AES-?(?:128|256)|X25519(?!MLKEM))")
+PQ_TERM = re.compile(r"(?i)ml-?kem|ml-?dsa|slh-?dsa|\bhybrid\b")
+NEGATION = re.compile(r"(?i)\b(?:not|never|no)\b|n't")
+
 
 def finding(rule, category, severity, rel, line, match, message, fix):
     return {"rule": rule, "severity": severity, "category": category, "file": rel,
@@ -260,6 +266,14 @@ def _wrong(rel, n, line):
     return out
 
 
+def _claim(rel, n, line):
+    if CLAIM.search(line) and CLASSICAL.search(line) and not PQ_TERM.search(line) and not NEGATION.search(line):
+        return [finding("PQ-FALSE-CLAIM", "pq-claim", "low", rel, n, line.strip(),
+                        "Claim calls classical crypto quantum-safe. Ed25519, RSA and ECDSA are not post-quantum; AES-256 is fine but does not protect the key exchange.",
+                        "Name the post-quantum part (X25519MLKEM768, ML-DSA) or remove the claim.")]
+    return []
+
+
 def _runtime_msg(what, tail="It cannot negotiate X25519MLKEM768."):
     return what + ". " + tail
 
@@ -361,7 +375,10 @@ def scan_text(rel, text):
         owned |= cov
         out.extend(_judge(rel, first, lines[first - 1].strip(), toks))
     for n, line in enumerate(lines, 1):
-        if len(line) > 2000 or COMMENT.match(line):
+        if len(line) > 2000:
+            continue
+        out.extend(_claim(rel, n, line))
+        if COMMENT.match(line):
             continue
         out.extend(_switches(rel, n, line))
         out.extend(_wrong(rel, n, line))

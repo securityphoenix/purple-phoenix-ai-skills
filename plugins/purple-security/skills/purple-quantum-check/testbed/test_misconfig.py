@@ -168,6 +168,19 @@ class Runtime(unittest.TestCase):
         self.assertEqual(rules(both, "edge.tf"), ["PQ-ORIGIN-LEG"])  # one per file
 
 
+class Claims(unittest.TestCase):
+    def test_false_claims(self):
+        for t in ("We use Ed25519 keys, which are quantum-safe.\n", "RSA-4096 makes this quantum resistant\n",
+                  "// ECDSA P-384: quantum-proof\n", "AES-256 + X25519 = quantum secure\n"):
+            self.assertEqual(rules(t, "SECURITY.md"), ["PQ-FALSE-CLAIM"], t)
+    def test_negated_claims_are_skipped(self):
+        for t in ("Ed25519 is not quantum-safe.\n", "Do not call RSA quantum-proof.\n", "X25519 alone isn't quantum resistant\n"):
+            self.assertEqual(rules(t, "SECURITY.md"), [], t)
+    def test_true_claims_are_skipped(self):
+        self.assertEqual(rules("Key exchange uses X25519MLKEM768, which is quantum-resistant.\n", "SECURITY.md"), [])
+        self.assertEqual(rules("ML-DSA signatures are quantum-safe.\n", "SECURITY.md"), [])
+
+
 class Helpers(unittest.TestCase):
     def test_classify(self):
         c = pq_misconfig.classify

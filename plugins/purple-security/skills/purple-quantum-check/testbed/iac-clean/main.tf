@@ -19,3 +19,19 @@ resource "aws_api_gateway_domain_name" "api" {
   domain_name     = "api.example.com"
   security_policy = "SecurityPolicy_TLS13_1_2_PQ_2025_09"
 }
+
+# Port 80 only redirects to HTTPS. It carries no TLS, so it needs no ssl_policy.
+resource "aws_lb_listener" "http_redirect" {
+  load_balancer_arn = aws_lb.web.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type = "redirect"
+    redirect {
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
+  }
+}

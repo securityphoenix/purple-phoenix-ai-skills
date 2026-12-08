@@ -123,7 +123,16 @@ def iac_default_listeners(rel, text):
                 if depth == 0:
                     break
             block = text[m.start():i + 1]
-            if re.search(r'\bprotocol\s*=\s*"(?:HTTPS|TLS)"', block) and "ssl_policy" not in block:
+            own, d = [], 0  # keep only the listener's own arguments (brace depth 1), not default_action or redirect
+            for ch in block:
+                if ch == "{":
+                    d += 1
+                elif ch == "}":
+                    d -= 1
+                if d == 1 and ch != "{":
+                    own.append(ch)
+            own = "".join(own)
+            if re.search(r'\bprotocol\s*=\s*"(?:HTTPS|TLS)"', own) and "ssl_policy" not in block:
                 hits.append(text.count("\n", 0, m.start()) + 1)
     elif CFN_LISTENER in text:
         try:
@@ -151,7 +160,20 @@ def iac_default_listeners(rel, text):
                 while e < len(lines) and (not lines[e].strip() or _indent(lines[e]) > _indent(lines[hdr])):
                     e += 1
                 block = "\n".join(lines[hdr:e])
-                if re.search(r"Protocol:\s*['\"]?(?:HTTPS|TLS)\b", block) and "SslPolicy" not in block:
+                props = next((j for j in range(hdr + 1, e) if lines[j].strip() == "Properties:"), None)
+                top = ""  # only the direct children of Properties, not DefaultActions[].RedirectConfig
+                if props is not None:
+                    pi = _indent(lines[props])
+                    child = None
+                    for j in range(props + 1, e):
+                        if not lines[j].strip():
+                            continue
+                        if _indent(lines[j]) <= pi:
+                            break
+                        child = _indent(lines[j]) if child is None else child
+                        if _indent(lines[j]) == child:
+                            top += lines[j] + "\n"
+                if re.search(r"^\s*Protocol:\s*['\"]?(?:HTTPS|TLS)\b", top, re.M) and "SslPolicy" not in block:
                     hits.append(hdr + 1)
     for n in hits:
         out.append(_f("PQ-IAC-DEFAULT-POLICY", "tls-legacy", "high", rel, n, "HTTPS/TLS listener without SslPolicy",

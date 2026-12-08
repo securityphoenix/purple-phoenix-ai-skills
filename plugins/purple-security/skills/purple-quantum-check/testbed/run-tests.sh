@@ -29,6 +29,7 @@ C=$(python3 -I $S/pq_repo_audit.py iac-clean --json --fail-on low); rc=$?
 [ $rc -eq 0 ] && ok "clean Terraform + CloudFormation pass --fail-on low" || bad "clean IaC exit was $rc"
 [ "$(grep -c '"PQ-IAC-PQ-POLICY"' <<<"$C")" -eq 5 ] && ok "all 5 hybrid PQ policies confirmed" || bad "PQ policy confirmations"
 python3 -I test_misconfig.py >/dev/null 2>&1 && ok "misconfig unit tests" || bad "misconfig unit tests"
+python3 -I test_iac.py >/dev/null 2>&1 && ok "IaC listener unit tests" || bad "IaC listener unit tests"
 M=$(python3 -I $S/pq_repo_audit.py misconfig --json)
 for r in PQ-GROUPS-NO-HYBRID PQ-MLKEM-DISABLED PQ-TLS13-OFF PQ-DRAFT-NAME PQ-MLKEM-ALONE PQ-HYBRID-NOT-FIRST PQ-MLDSA-PUBLIC PQ-RUNTIME-OLD PQ-ORIGIN-LEG PQ-FALSE-CLAIM; do has "$M" "\"$r\"" "rule $r fires"; done
 for f in nginx.conf openssl.cnf server.go; do

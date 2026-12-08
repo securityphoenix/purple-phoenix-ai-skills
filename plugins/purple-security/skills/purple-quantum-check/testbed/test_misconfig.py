@@ -174,7 +174,7 @@ class Runtime(unittest.TestCase):
         self.assertEqual(rules("FROM debian:bookworm\nRUN apt-get install -y curl\n", "Dockerfile"), [])
         self.assertEqual(rules("FROM debian:trixie\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
         self.assertEqual(rules("FROM ubuntu:26.04\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
-        self.assertEqual(rules("FROM node:24-bookworm\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM node:24-bookworm\nRUN apt-get install -y nginx\n", "Dockerfile"), ["PQ-RUNTIME-OLD"])  # 4845369220
         self.assertEqual(rules("FROM mystery:1\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
     def test_commented_runtime_lines(self):
         self.assertEqual(rules("# FROM node:18\n", "Dockerfile"), [])
@@ -460,6 +460,13 @@ class PR4Parsing(unittest.TestCase):
         self.assertEqual(self.sev("go.mod", "godebug (\n    tlsmlkem=0 // old peers\n)\n"), [("PQ-MLKEM-DISABLED", "high", 2)])
         self.assertEqual(self.sev("main.go", "//go:debug tlsmlkem=0\n"), [("PQ-MLKEM-DISABLED", "high", 1)])
         self.assertEqual(self.sev("go.mod", "godebug tlsmlkem=0\n"), [("PQ-MLKEM-DISABLED", "high", 1)])  # one-line form: pinned
+    def test_node_image_on_old_debian_installs_nginx(self):
+        """4845369220"""
+        self.assertEqual(self.sev("Dockerfile", "FROM node:24-bookworm\nRUN apt-get install -y nginx\n"), [("PQ-RUNTIME-OLD", "low", 1)])
+        self.assertEqual(rules("FROM python:3.12-slim-bookworm\nRUN apt-get install -y nginx\n", "Dockerfile"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("FROM node:24-bookworm\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM node:24-trixie\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM node:24-bookworm\nRUN apt-get install -y curl\n", "Dockerfile"), [])
     def test_prefixed_docstring_opener_is_doc(self):
         """4845368898 = PRR-021"""
         for p in ("r", "f", "rb", "b", "R", "u"):

@@ -46,6 +46,7 @@ FROM_ANY = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?(?:docker\.io/library/)?(\S+
 # Distro images whose system OpenSSL is older than 3.5 (names and versions as integers or codenames).
 OLD_DISTRO = {"debian": {"bullseye", "bookworm", "11", "12"},
               "ubuntu": {"focal", "jammy", "noble", "20.04", "22.04", "24.04"}}
+OLD_CODENAMES = {v for vs in OLD_DISTRO.values() for v in vs if v.isalpha()}
 TAG_KEY = {"debian": re.compile(r"[a-z]+|\d+"), "ubuntu": re.compile(r"[a-z]+|\d+\.\d+")}
 TLS_PKGS = {"nginx", "haproxy", "apache2", "lighttpd", "stunnel4", "openssl"}
 PKG_MANAGERS = {"apt-get": "install", "apt": "install", "yum": "install", "dnf": "install", "microdnf": "install", "apk": "add"}
@@ -196,12 +197,13 @@ def _distro_lead(rel, lines):
         return []
     img = FROM_ANY.match(lines[last]).group(1).lower()
     name, _, tag = img.partition(":")
-    if name not in OLD_DISTRO:
-        return []
-    tag = tag.replace("-slim", "")
-    key = TAG_KEY[name].match(tag)
-    if not key or key.group(0) not in OLD_DISTRO[name]:
-        return []
+    if name not in OLD_DISTRO:  # e.g. node:24-bookworm: apt packages link the base distro's OpenSSL
+        if not OLD_CODENAMES & set(tag.split("-")):
+            return []
+    else:
+        key = TAG_KEY[name].match(tag.replace("-slim", ""))
+        if not key or key.group(0) not in OLD_DISTRO[name]:
+            return []
     if any(_installs_tls(cmd) for cmd in _logical(lines[last + 1:])):
         return [finding("PQ-RUNTIME-OLD", "pq-runtime", "low", rel, last + 1, lines[last].strip(),
                         _runtime_msg("Image %s installs a TLS server" % img, "The system OpenSSL in this image is older than 3.5."),

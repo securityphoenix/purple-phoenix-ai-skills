@@ -3,7 +3,8 @@
 
 Stdlib only. The API is the `GET <api>?host=<host>` endpoint (for example a Vercel function).
 Usage: pq_probe_check.py --api https://probe.example.app/api/pq-scan --host example.com [--port 443] [--json]
-Exit codes: 0 reachable + scan ok, 2 API not usable (see "diagnosis"), 3 scan ran but host failed a gate.
+Exit codes: 0 scan ok and every gate known and passing, 2 API not usable (see "diagnosis"),
+3 scan ran and a gate failed, 4 scan ran, no gate failed, but a gate is unknown (inconclusive; --json "inconclusive": true).
 """
 import argparse, json, socket, ssl, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -68,8 +69,18 @@ def diagnose(url, timeout):
     return "ok", "", st, h, body, final
 
 
+def pq_unknown(d, pq):
+    """True when no hybrid PQ group was accepted and the probe could not test ML-KEM (old Node runtime)."""
+    if pq:
+        return False
+    if d.get("probe", {}).get("mlkem") is False:
+        return True
+    return any("MLKEM" in g["name"] and (g.get("status") == "unknown" or g.get("accepted") is None) for g in d["key_exchange"])
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog="\n".join(__doc__.splitlines()[4:]),
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--api", required=True, help="probe API URL, e.g. https://x.vercel.app/api/pq-scan")
     ap.add_argument("--host", required=True, help="hostname to scan, e.g. example.com")
     ap.add_argument("--port", type=int, default=443)
@@ -96,8 +107,7 @@ def main():
     tls_old = [p["name"] for p in d["protocols"] if p.get("accepted") and p["name"] in ("TLS 1.0", "TLS 1.1")]
     static = [c["name"] for c in d["legacy_ciphers"] if c.get("accepted") and c["name"].startswith("Static RSA")]
     # ML-KEM rows the API could not test (old Node runtime) are unknown, not absent
-    unknown_pq = not pq and (d.get("probe", {}).get("mlkem") is False or any(
-        "MLKEM" in g["name"] and (g.get("status") == "unknown" or g.get("accepted") is None) for g in d["key_exchange"]))
+    unknown_pq = pq_unknown(d, pq)
     gates = {"p256_ca": bool(d["chain"].get("p256_ca")), "no_hybrid_pq": None if unknown_pq else not pq, "tls_1_0_1_1": bool(tls_old), "static_rsa": bool(static)}
     result.update(grade=d["grade"], score=d["score"], hybrid_pq_groups=pq, old_tls=tls_old, static_rsa=static, edge=d["edge"].get("edge"),
                   gates=gates, actions=d.get("actions", []), probe_runtime=d.get("probe"))
@@ -107,21 +117,23 @@ def main():
         same = origin_of(a.origin) == origin_of(a.api) == origin_of(final_url or a.api)
         result["cors_same_origin"] = same
         result["cors_ok"] = same or cors in ("*", a.origin.rstrip("/"))
-    bad = [k for k, v in gates.items() if v]  # None (unknown) is not a failure
+    bad = [k for k, v in gates.items() if v]  # None (unknown) is not a failure ...
+    inconclusive = any(v is None for v in gates.values())  # ... but it must not read as a pass (exit 4)
+    result["inconclusive"] = inconclusive
     if a.json:
         print(json.dumps(result, indent=2))
     else:
         verdict = "same-origin, ok" if result.get("cors_same_origin") else ("ok" if result.get("cors_ok") else "BLOCKED")
         print(f"API OK via {', '.join(plat) or 'unknown platform'}  CORS: {cors or 'none'}"
               + (f"  (origin {a.origin}: {verdict})" if a.origin else ""))
+        if unknown_pq:
+            print("  NOTE: probe runtime lacks ML-KEM; PQ groups are 'unknown', not 'absent' (exit 4 if no gate fails). Use Node 22.20+ or 24.5+.")
         print(f"{a.host}:{a.port}  grade {d['grade']} ({d['score']}/100)  edge: {', '.join(d['edge'].get('edge') or []) or 'none detected'}")
         print(f"  hybrid PQ groups : {', '.join(pq) or ('UNKNOWN (probe runtime lacks ML-KEM)' if unknown_pq else 'NONE')}\n  P-256 CA in chain: {gates['p256_ca']}  (deadline 15 March 2027)")
         print(f"  TLS 1.0/1.1      : {', '.join(tls_old) or 'off'}\n  static-RSA suites: {', '.join(static) or 'off'}")
         for x in result["actions"]:
             print(f"  ACTION [{x['status']}] {x['what']} - {x['by']}")
-        if d.get("probe", {}).get("mlkem") is False:
-            print("  NOTE: probe runtime lacks ML-KEM; PQ groups are 'unknown', not 'absent'. Use Node 22.20+ or 24.5+.")
-    sys.exit(3 if bad else 0)
+    sys.exit(3 if bad else (4 if inconclusive else 0))
 
 
 if __name__ == "__main__":

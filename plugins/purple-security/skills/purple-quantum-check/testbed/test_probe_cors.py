@@ -148,11 +148,29 @@ class ProbeEdgeTest(unittest.TestCase):
         body["key_exchange"] = [{"name": "X25519MLKEM768", "accepted": None, "status": "unknown"}]
         body["probe"] = {"mlkem": False}
         code, out, _ = run_main(["--api", API, "--host", "example.com"], body=body)
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 4, out)  # inconclusive fails closed
         self.assertIn("UNKNOWN", out)
         self.assertNotIn("NONE", out)
+        self.assertLess(out.index("UNKNOWN"), out.index("TLS 1.0/1.1"))  # warning near the top
         code, out, _ = run_main(["--api", API, "--host", "example.com", "--json"], body=body)
-        self.assertIsNone(json.loads(out)["gates"]["no_hybrid_pq"])
+        r = json.loads(out)
+        self.assertIsNone(r["gates"]["no_hybrid_pq"])
+        self.assertIs(r["inconclusive"], True)
+        self.assertEqual(code, 4)
+
+    def test_failed_gate_wins_over_unknown(self):
+        body = json.loads(BODY)
+        body["key_exchange"] = [{"name": "X25519MLKEM768", "accepted": None, "status": "unknown"}]
+        body["probe"] = {"mlkem": False}
+        body["chain"] = {"p256_ca": True}
+        code, out, _ = run_main(["--api", API, "--host", "example.com", "--json"], body=body)
+        self.assertEqual(code, 3)
+        self.assertIs(json.loads(out)["inconclusive"], True)
+
+    def test_all_known_passing_exits_zero(self):
+        code, out, _ = run_main(["--api", API, "--host", "example.com", "--json"])
+        self.assertEqual(code, 0, out)
+        self.assertIs(json.loads(out)["inconclusive"], False)
 
     def test_confirmed_absence_still_fails_gate(self):
         body = json.loads(BODY)

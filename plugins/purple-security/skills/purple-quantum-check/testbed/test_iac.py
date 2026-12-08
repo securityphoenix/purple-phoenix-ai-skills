@@ -209,6 +209,50 @@ class ReviewPR4(unittest.TestCase):
         self.assertEqual([x["rule"] for x in pq_iac.iac_policy_findings("m.tf", 1, 'ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"')], ["PQ-IAC-NO-PQ"])
         self.assertEqual([x["rule"] for x in pq_iac.iac_policy_findings("m.tf", 1, 'security_policy = "TLS_1_2"')], ["PQ-IAC-NO-PQ"])
 
+    def test_comments_do_not_feed_policy_classifier(self):  # review round 1: comment lines
+        old = "ELBSecurityPolicy-2016-08"
+        pq = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+
+        def aud(name, text):
+            d = tempfile.mkdtemp()
+            try:
+                with open(os.path.join(d, name), "w") as fh:
+                    fh.write(text)
+                return pq_repo_audit.audit(d)
+            finally:
+                shutil.rmtree(d)
+
+        def olds(name, text):
+            return [(f["rule"], f["line"]) for f in aud(name, text) if f["rule"].startswith(("PQ-TLS-OLD", "PQ-IAC"))]
+        for t in ('# was ssl_policy = "%s"\n', '// was ssl_policy = "%s"\n', '/* was ssl_policy = "%s" */\n',
+                  '/*\nssl_policy = "%s"\n*/\n'):
+            self.assertEqual(olds("main.tf", t % old), [], t)
+        self.assertEqual(olds("stack.yaml", "# old: SslPolicy: %s\n" % old), [])
+        self.assertEqual(olds("stack.yaml", "A: 1 # SslPolicy: %s\n" % old), [])
+        # a real setting still fires, on its own line, even after a comment block
+        self.assertEqual(olds("main.tf", '/* x\ny */\n# c\nssl_policy = "%s"\n' % old), [("PQ-TLS-OLD", 4)])
+        self.assertEqual(olds("stack.yaml", "# c\nSslPolicy: %s\n" % old), [("PQ-TLS-OLD", 2)])
+        self.assertEqual(olds("x.tf.json", '{"ssl_policy": "%s"}\n' % old), [("PQ-TLS-OLD", 1)])
+        # a commented PQ policy does not count as hybrid evidence next to a classical nginx config
+        conf = "ssl_protocols TLSv1.2 TLSv1.3;\n"
+        d = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(d, "nginx.conf"), "w") as fh:
+                fh.write(conf)
+            with open(os.path.join(d, "main.tf"), "w") as fh:
+                fh.write('# ssl_policy = "%s"\n' % pq)
+            self.assertIn("PQ-NO-HYBRID", [f["rule"] for f in pq_repo_audit.audit(d)])
+            with open(os.path.join(d, "main.tf"), "w") as fh:
+                fh.write('ssl_policy = "%s"\n' % pq)
+            self.assertNotIn("PQ-NO-HYBRID", [f["rule"] for f in pq_repo_audit.audit(d)])
+        finally:
+            shutil.rmtree(d)
+
+    def test_cloudfront_2025_policy_is_current(self):
+        v = [(x["rule"], x["severity"]) for x in pq_iac.iac_policy_findings("m.tf", 1, 'minimum_protocol_version = "TLSv1.2_2025"')]
+        self.assertEqual(v, [("PQ-IAC-PQ-POLICY", "info")])
+        self.assertIn("TLSv1.2_2025", pq_iac.TLS_POLICY_FIX["cf"])
+
 
 if __name__ == "__main__":
     unittest.main()

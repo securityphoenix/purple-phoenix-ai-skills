@@ -1,5 +1,6 @@
 """AWS TLS security policy checks for Terraform, CloudFormation and CDK output. Stdlib only.
 
+iac_code(rel, text): the file with HCL / YAML comments blanked (mask once per file).
 iac_policy_findings(rel, n, line): classify every AWS TLS security policy named on one line.
 iac_default_listeners(rel, text): HTTPS/TLS load balancer listeners that set no security policy.
 """
@@ -13,14 +14,14 @@ ELB_POLICY = re.compile(r"\bELBSecurityPolicy-[A-Za-z0-9-]*[A-Za-z0-9]")
 ELB_OLD = re.compile(r"-(?:2016-08|2015-0[35])$|-TLS-1-[01]-|-TLS13-1-[01]-|-FS-2018-06$|-FS-1-1-")
 CF_POLICY = re.compile(r"(?:minimum_protocol_version|MinimumProtocolVersion)\W+(SSLv3|TLSv1(?:\.[123])?(?:_\d{4})?)")
 CF_OLD = {"SSLv3", "TLSv1", "TLSv1_2016", "TLSv1.1_2016"}
-CF_PQ_READY = {"TLSv1.2_2021", "TLSv1.3_2025"}
+CF_PQ_READY = {"TLSv1.2_2021", "TLSv1.2_2025", "TLSv1.3_2025"}
 APIGW_POLICY = re.compile(r"(?:security_policy|SecurityPolicy)\W+(TLS_1_[02]|SecurityPolicy_[A-Za-z0-9_]+)")
 TF_LISTENER = re.compile(r'resource\s+"aws_(?:lb|alb)_listener"\s+"[^"]+"\s*\{')
 CFN_LISTENER = "AWS::ElasticLoadBalancingV2::Listener"
 GOOD_ELB = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
 TLS_POLICY_FIX = {
     "elb": f"Use {GOOD_ELB} (the AWS recommended hybrid post-quantum policy), or a -FIPS-PQ- policy for FIPS.",
-    "cf": "Use TLSv1.2_2021 or TLSv1.3_2025 (the AWS recommended floor; AWS turns on hybrid post-quantum key exchange for all CloudFront policies).",
+    "cf": "Use TLSv1.2_2021, TLSv1.2_2025 or TLSv1.3_2025 (the AWS recommended floor; AWS turns on hybrid post-quantum key exchange for all CloudFront policies).",
     "apigw": "Use an enhanced policy with PQ in the name, e.g. SecurityPolicy_TLS13_1_2_PQ_2025_09.",
 }
 
@@ -260,6 +261,15 @@ def _cfn_yaml_hits(text):
         if fire:
             hits.append(hdr + 1)
     return hits
+
+
+def iac_code(rel, text):
+    """The file with IaC comments blanked, same line count. HCL: #, //, /* */. YAML: # comments. JSON and others: unchanged."""
+    if rel.endswith(".tf"):
+        return _hcl_mask(text)[0]
+    if rel.endswith((".yaml", ".yml")):
+        return "\n".join(_yaml_code(l) for l in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
+    return text
 
 
 def iac_default_listeners(rel, text):

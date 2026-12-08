@@ -10,7 +10,7 @@ import argparse, json, os, re, shutil, subprocess, sys
 sys.dont_write_bytecode = True  # a CI gate must not write into the audited tree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pq_misconfig
-from pq_iac import iac_default_listeners, iac_policy_findings  # noqa: F401 (iac_default_listeners re-exported for tests)
+from pq_iac import iac_code, iac_default_listeners, iac_policy_findings  # noqa: F401 (iac_default_listeners re-exported for tests)
 
 SEV = {"info": 0, "low": 1, "medium": 2, "high": 3, "deadline": 4, "critical": 5}
 # category -> rotation order from the Phoenix post (1 = rotate first)
@@ -114,10 +114,11 @@ def audit(root, exclude=()):
             out.extend(iac_default_listeners(rel, text))
         mis, owned = pq_misconfig.scan_text(rel, text)
         out.extend(mis)
+        code = [] if prose else pq_misconfig.split_lines(iac_code(rel, text))  # comments blanked once per file
         for n, line in enumerate(pq_misconfig.split_lines(text), 1):
             if len(line) > 2000:
                 continue
-            iac = [] if prose else iac_policy_findings(rel, n, line)
+            iac = [] if prose else iac_policy_findings(rel, n, code[n - 1])
             out.extend(iac)
             if any(f["rule"] == "PQ-IAC-PQ-POLICY" for f in iac):
                 has_mlkem = True

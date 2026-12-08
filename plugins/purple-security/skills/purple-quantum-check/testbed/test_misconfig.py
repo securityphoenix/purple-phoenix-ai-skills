@@ -173,6 +173,10 @@ class Claims(unittest.TestCase):
         for t in ("We use Ed25519 keys, which are quantum-safe.\n", "RSA-4096 makes this quantum resistant\n",
                   "// ECDSA P-384: quantum-proof\n", "AES-256 + X25519 = quantum secure\n"):
             self.assertEqual(rules(t, "SECURITY.md"), ["PQ-FALSE-CLAIM"], t)
+    def test_negation_in_another_sentence_does_not_hide_claim(self):
+        self.assertEqual(rules("Ed25519 is quantum-safe. Not all vendors agree.\n", "SECURITY.md"), ["PQ-FALSE-CLAIM"])
+        self.assertEqual(rules("Not all vendors agree; RSA-4096 is quantum resistant!\n", "SECURITY.md"), ["PQ-FALSE-CLAIM"])
+        self.assertEqual(rules("Ed25519 is quantum-safe. RSA is quantum-proof.\n", "SECURITY.md"), ["PQ-FALSE-CLAIM"])
     def test_negated_claims_are_skipped(self):
         for t in ("Ed25519 is not quantum-safe.\n", "Do not call RSA quantum-proof.\n", "X25519 alone isn't quantum resistant\n"):
             self.assertEqual(rules(t, "SECURITY.md"), [], t)

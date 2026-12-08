@@ -88,6 +88,7 @@ CFN_HTTPS = re.compile(r"""^\s*["']?Protocol["']?\s*:\s*["']?HTTPS\b""")
 CLAIM = re.compile(r"(?i)quantum[- ]?(?:safe|resistant|proof|secure)")
 CLASSICAL = re.compile(r"(?i)\b(?:Ed25519|Ed448|RSA|ECDSA|P-(?:256|384|521)|secp\d+r1|AES-?(?:128|256)|X25519(?!MLKEM))")
 PQ_TERM = re.compile(r"(?i)ml-?kem|ml-?dsa|slh-?dsa|\bhybrid\b")
+CLAUSE_END = re.compile(r"[.;!?]+(?:\s+|$)")  # only before white space, so P-384, TLSv1.2 stay whole
 NEGATION = re.compile(r"(?i)\b(?:not|never|no)\b|n't")
 
 
@@ -267,10 +268,11 @@ def _wrong(rel, n, line):
 
 
 def _claim(rel, n, line):
-    if CLAIM.search(line) and CLASSICAL.search(line) and not PQ_TERM.search(line) and not NEGATION.search(line):
-        return [finding("PQ-FALSE-CLAIM", "pq-claim", "low", rel, n, line.strip(),
-                        "Claim calls classical crypto quantum-safe. Ed25519, RSA and ECDSA are not post-quantum; AES-256 is fine but does not protect the key exchange.",
-                        "Name the post-quantum part (X25519MLKEM768, ML-DSA) or remove the claim.")]
+    for seg in CLAUSE_END.split(line):  # judge each sentence alone, so "Not all ..." elsewhere cannot hide a claim
+        if CLAIM.search(seg) and CLASSICAL.search(seg) and not PQ_TERM.search(seg) and not NEGATION.search(seg):
+            return [finding("PQ-FALSE-CLAIM", "pq-claim", "low", rel, n, line.strip(),
+                            "Claim calls classical crypto quantum-safe. Ed25519, RSA and ECDSA are not post-quantum; AES-256 is fine but does not protect the key exchange.",
+                            "Name the post-quantum part (X25519MLKEM768, ML-DSA) or remove the claim.")]
     return []
 
 

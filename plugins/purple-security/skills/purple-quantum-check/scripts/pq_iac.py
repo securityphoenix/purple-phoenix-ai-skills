@@ -20,7 +20,7 @@ CFN_LISTENER = "AWS::ElasticLoadBalancingV2::Listener"
 GOOD_ELB = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
 TLS_POLICY_FIX = {
     "elb": f"Use {GOOD_ELB} (the AWS recommended hybrid post-quantum policy), or a -FIPS-PQ- policy for FIPS.",
-    "cf": "Use TLSv1.2_2021 or TLSv1.3_2025 (AWS calls both post-quantum-ready).",
+    "cf": "Use TLSv1.2_2021 or TLSv1.3_2025 (the AWS recommended floor; AWS turns on hybrid post-quantum key exchange for all CloudFront policies).",
     "apigw": "Use an enhanced policy with PQ in the name, e.g. SecurityPolicy_TLS13_1_2_PQ_2025_09.",
 }
 
@@ -47,7 +47,8 @@ def iac_policy_findings(rel, n, line):
         elif v in CF_PQ_READY:
             out.append(_f("PQ-IAC-PQ-POLICY", "edge", "info", rel, n, v, f"CloudFront policy {v} is post-quantum-ready (AWS).", "None. Confirm with the live probe."))
         else:
-            out.append(_f("PQ-IAC-NO-PQ", "no-hybrid", "low", rel, n, v, f"CloudFront policy {v} is older than the AWS recommended TLSv1.2_2021.", TLS_POLICY_FIX["cf"]))
+            out.append(_f("PQ-IAC-OLD-POLICY", "tls-legacy", "low", rel, n, v, f"CloudFront policy {v} is older than the AWS recommended "
+                          "TLSv1.2_2021. Hybrid post-quantum key exchange is on for every CloudFront policy.", TLS_POLICY_FIX["cf"]))
     for m in APIGW_POLICY.finditer(line):
         v = m.group(1)
         if v == "TLS_1_0":

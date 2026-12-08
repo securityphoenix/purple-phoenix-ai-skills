@@ -198,6 +198,17 @@ class ReviewPR4(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    def test_cloudfront_policies(self):  # 4845369086
+        def cf(v):
+            return [(x["rule"], x["severity"]) for x in pq_iac.iac_policy_findings("m.tf", 1, 'minimum_protocol_version = "%s"' % v)]
+        self.assertEqual(cf("TLSv1.2_2018"), [("PQ-IAC-OLD-POLICY", "low")])
+        self.assertEqual(cf("TLSv1.2_2019"), [("PQ-IAC-OLD-POLICY", "low")])
+        self.assertEqual(cf("TLSv1_2016"), [("PQ-TLS-OLD", "high")])
+        self.assertEqual(cf("TLSv1.2_2021"), [("PQ-IAC-PQ-POLICY", "info")])
+        # ELB and API Gateway policies without PQ are still PQ-IAC-NO-PQ
+        self.assertEqual([x["rule"] for x in pq_iac.iac_policy_findings("m.tf", 1, 'ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"')], ["PQ-IAC-NO-PQ"])
+        self.assertEqual([x["rule"] for x in pq_iac.iac_policy_findings("m.tf", 1, 'security_policy = "TLS_1_2"')], ["PQ-IAC-NO-PQ"])
+
 
 if __name__ == "__main__":
     unittest.main()

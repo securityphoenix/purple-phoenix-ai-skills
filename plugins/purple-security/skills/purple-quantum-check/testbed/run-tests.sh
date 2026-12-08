@@ -20,7 +20,7 @@ J=$(python3 -I $S/pq_repo_audit.py "$T/site" --json); rc=$?
 for r in PQ-KEY-LEAK PQ-P256-CERT PQ-P256-NAME PQ-ES256 PQ-ED25519 PQ-RSA-2048 PQ-TLS-OLD PQ-LEGACY-CIPHER PQ-NO-HYBRID PQ-EDGE-MANAGED; do
   has "$J" "\"$r\"" "rule $r fires"
 done
-for r in PQ-IAC-DEFAULT-POLICY PQ-IAC-NO-PQ PQ-ACM-P256; do
+for r in PQ-IAC-DEFAULT-POLICY PQ-IAC-OLD-POLICY PQ-ACM-P256; do
   has "$J" "\"$r\"" "rule $r fires"
 done
 sev() { python3 -I -c 'import json,sys; sys.exit(0 if any(x["rule"]==sys.argv[1] and x["severity"]==sys.argv[2] and x["file"].startswith(sys.argv[3]) for x in json.load(sys.stdin)["findings"]) else 1)' "$2" "$3" "$4" <<<"$1"; }

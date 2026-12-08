@@ -109,13 +109,15 @@ def audit(root, exclude=()):
             if cf:
                 out.append({"rule": "PQ-P256-CERT", "severity": cf[0], "category": cf[1], "file": rel, "line": 1, "message": cf[2],
                             "fix": "Re-issue the chain from a P-384 or RSA CA before 15 March 2027; prove it on supported browsers and WebView2."})
-        out.extend(iac_default_listeners(rel, text))
+        prose = pq_misconfig.is_prose(rel)  # a README naming an old AWS policy is not IaC
+        if not prose:
+            out.extend(iac_default_listeners(rel, text))
         mis, owned = pq_misconfig.scan_text(rel, text)
         out.extend(mis)
         for n, line in enumerate(pq_misconfig.split_lines(text), 1):
             if len(line) > 2000:
                 continue
-            iac = iac_policy_findings(rel, n, line)
+            iac = [] if prose else iac_policy_findings(rel, n, line)
             out.extend(iac)
             if any(f["rule"] == "PQ-IAC-PQ-POLICY" for f in iac):
                 has_mlkem = True

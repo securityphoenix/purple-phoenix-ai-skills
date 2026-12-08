@@ -178,6 +178,26 @@ class ReviewPR4(unittest.TestCase):
         self.assertEqual(hits("stack.yaml", "Resources:\n  L: {Type: %s,\n      Properties: {Protocol: HTTPS}}\n  M: {Type: %s}\n" % (t, t)),
                          [("PQ-IAC-DEFAULT-POLICY", "high", 2)])
 
+    def test_prose_gives_no_iac_policy_finding(self):  # 4845287182, 4845369137
+        d = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(d, "docs"))
+            with open(os.path.join(d, "README.md"), "w") as fh:
+                fh.write("Removed ELBSecurityPolicy-2016-08.\nDo not use ELBSecurityPolicy-2016-08.\n")
+            with open(os.path.join(d, "docs", "x.md"), "w") as fh:
+                fh.write("Do not set MinimumProtocolVersion: TLSv1 anymore.\nUse ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09.\n")
+            res = pq_repo_audit.audit(d)
+            self.assertEqual([f for f in res if f["rule"].startswith(("PQ-IAC", "PQ-TLS-OLD"))], [])
+            self.assertFalse(any(f["severity"] == "high" for f in res))
+            os.makedirs(os.path.join(d, "infra"))
+            with open(os.path.join(d, "infra", "main.tf"), "w") as fh:
+                fh.write('ssl_policy = "ELBSecurityPolicy-2016-08"\n')
+            res = pq_repo_audit.audit(d)
+            self.assertEqual([(f["rule"], f["severity"], f["file"]) for f in res if f["severity"] == "high"],
+                             [("PQ-TLS-OLD", "high", os.path.join("infra", "main.tf"))])
+        finally:
+            shutil.rmtree(d)
+
 
 if __name__ == "__main__":
     unittest.main()

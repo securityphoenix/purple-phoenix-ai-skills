@@ -35,6 +35,7 @@ CADDY = re.compile(r"^\s*curves\s+(.+)$")
 GO_BLOCK = re.compile(r"\bCurvePreferences\s*[:=]+\s*\[\]\s*tls\.CurveID\s*\{")
 YAML_KEY = re.compile(r"^(\s*)(?:ecdhCurves|ecdh_curves|curvePreferences)\s*:\s*(?:#.*)?$")
 YAML_ITEM = re.compile(r"^(\s*)-\s+(.*)$")
+TRAIL_COMMENT = re.compile(r"\s#.*$")  # `# ...` after white space ends a value (so `$#` stays in it)
 
 # Max version below TLS 1.3 (one regex per supported config form).
 TLS_MAX = [
@@ -49,6 +50,7 @@ TLS_MAX = [
 ]
 # nginx and Apache protocol lists: bad when TLS 1.2 is there and TLS 1.3 is not.
 TLS_LIST = re.compile(r"(?i)^\s*(?:ssl_protocols|SSLProtocol)\s+(.+)$")
+ALL_TLS = {"sslv3", "tlsv1", "tlsv1.1", "tlsv1.2", "tlsv1.3"}  # Apache `all` (httpd 2.4.36+ with OpenSSL 1.1.1+)
 
 
 def split_lines(text):
@@ -58,6 +60,7 @@ def split_lines(text):
 
 def _tokens(raw):
     """Split a group-list value into names. Return None when the value is unknown."""
+    raw = TRAIL_COMMENT.sub("", raw)
     low = raw.strip().lower()
     if low in ("auto", "default") or "$" in raw or "{{" in raw or "%{" in raw:
         return None
@@ -67,12 +70,14 @@ def _tokens(raw):
             continue
         if t.lower().startswith("tls."):
             t = t[4:]
-        if t.startswith("-"):  # OpenSSL: removed from the list
+        if t.startswith("-"):  # OpenSSL: removed from the list so far; a later entry adds it again
+            gone = t.lstrip("-*?+").lower()
+            out = [o for o in out if o.lower() != CURVE_ALIAS.get(gone, gone).lower()]
             continue
         t = t.lstrip("*?+")  # OpenSSL: key-share and tuple markers
         if not t:
             continue
-        if not NAME.fullmatch(t):  # a call, a variable spread or other code: not a literal list
+        if not NAME.fullmatch(t) or t.lower() == "default":  # code, or OpenSSL's built-in list: unknown
             return None
         out.append(CURVE_ALIAS.get(t.lower(), t))
     return out or None
@@ -122,26 +127,31 @@ def list_blocks(text):
             i += 1
             continue
         end, raw = None, None
-        if GO_BLOCK.search(line):
+        go = bool(GO_BLOCK.search(line))
+        if go:
             end, raw = _go_block(lines, i)
         else:
             m = YAML_KEY.match(line)
             if m:
-                base, items, j = len(m.group(1)), [], i + 1
+                base, items, j, flat = len(m.group(1)), [], i + 1, None
                 while j < len(lines):
                     nxt = lines[j]
                     if not nxt.strip() or COMMENT.match(nxt):
                         j += 1
                         continue
                     it = YAML_ITEM.match(nxt)
-                    if not it or len(it.group(1)) <= base:
+                    # YAML allows `- item` at the key's own indent; then every item must sit there
+                    if not it or len(it.group(1)) < base or (flat is not None and flat != (len(it.group(1)) == base)):
                         break
+                    flat = len(it.group(1)) == base
                     items.append(it.group(2).split(" #")[0])
                     end, j = j, j + 1
                 raw = " ".join(items) if items else None
         if raw is not None and end is not None:
             toks = _tokens(raw)
-            if toks is not None or raw.strip():  # unknown lists are still owned
+            # an unknown Go list (e.g. tls.CurveID(0x11ec)) is still owned; an unknown YAML list is not,
+            # so its literal items still meet the generic rules, as a one-line list does
+            if toks is not None or (go and raw.strip()):
                 out.append((i + 1, toks, set(range(i + 1, end + 2))))
             i = end + 1
         else:
@@ -167,6 +177,12 @@ def classify(tokens):
 def _tls_off(line):
     m = TLS_LIST.match(line)
     if m:
-        v = m.group(1)
-        return "TLSv1.2" in v and "TLSv1.3" not in v and "$" not in v
+        v = TRAIL_COMMENT.sub("", m.group(1).split(";")[0]).lower()
+        if "$" in v:
+            return False
+        on = set()
+        for t in v.split():  # in order: `all`, `+x` add, `-x` remove, a bare name adds
+            names = ALL_TLS if t.lstrip("+-") == "all" else {t.lstrip("+-")}
+            on = on - names if t.startswith("-") else on | names
+        return "tlsv1.2" in on and "tlsv1.3" not in on
     return any(rx.search(line) for rx in TLS_MAX)

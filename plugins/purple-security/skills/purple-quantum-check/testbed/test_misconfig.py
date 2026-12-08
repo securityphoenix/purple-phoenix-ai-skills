@@ -244,6 +244,17 @@ class FalsePositives(unittest.TestCase):
                  ("Dockerfile", "RUN a \\\n  * ; " + g)]
         for rel, t in cases:
             self.assertTrue(no_high(t, rel), (rel, t))
+    def test_mid_line_triple_quote_keeps_parity(self):
+        g = 'os.environ["GODEBUG"] = "tlsmlkem=0"\n'
+        for q in ('Q = """\nSELECT 1\n"""\n', "Q = f'''\n{x}\n'''\n", 'run(\n    """\n    SELECT 1\n    """)\n'):
+            self.assertEqual([x["line"] for x in no_high(q + g, "run.py")], [q.count("\n") + 1], q)
+        t = 'Q = """\nSELECT 1\n"""\ndef f():\n    """\n    doc GODEBUG=tlsmlkem=0\n    """\n' + g
+        self.assertEqual([x["line"] for x in no_high(t, "run.py")], [8])
+        t = 'Q = """\nSELECT 1\n"""\ndef f():\n    """\n    Removed X25519Kyber768Draft00.\n    """\n'
+        self.assertEqual(no_high(t, "run.py"), [])
+        self.assertTrue(no_high('S = "x" """\nGODEBUG=tlsmlkem=0\n"""\n', "run.py"))
+        self.assertTrue(no_high('"""a""" ; ' + g, "run.py"))
+        self.assertEqual(no_high('x = 1  # """\ndef f():\n    """GODEBUG=tlsmlkem=0"""\n', "run.py"), [])
     def test_unclosed_block_ends_after_200_lines(self):
         t = "/* open\n" + "x\n" * 205 + "GODEBUG=tlsmlkem=0\n/* y */\n"
         self.assertTrue(no_high(t, "x.go"))

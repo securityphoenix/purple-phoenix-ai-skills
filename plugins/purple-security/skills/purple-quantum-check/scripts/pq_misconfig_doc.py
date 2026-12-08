@@ -28,14 +28,16 @@ class DocTracker:
     `<!--`, a leading `*` (C-like files), a `/* ... */` block, or a Python docstring.
     Code on the same line after a closed comment makes the line code. A `/*` opens a block that
     spans lines only in C-like files, outside quotes and `//` comments, and only when a later
-    line has a `*/`; the block ends by itself after MAX_BLOCK lines."""
+    line has a `*/`; the block ends by itself after MAX_BLOCK lines. In Python every triple quote
+    outside a `#` comment and other strings is counted; a triple-quoted string is doc only when
+    it opens the line (`Q = \"\"\"` opens a code string)."""
 
     def __init__(self, rel, lines):
         low = rel.lower()
         self.clike = low.endswith(C_LIKE)
         self.py = low.endswith((".py", ".pyi"))
         self.block = False
-        self.quote = None
+        self.quote, self.qdoc = None, False
         self.n = -1
         self.start = 0
         self.last_close = max([k for k, ln in enumerate(lines) if "*/" in ln] or [-1])
@@ -71,13 +73,42 @@ class DocTracker:
                 j += 1
         return seen, code
 
+    def _py(self, line):
+        """Track Python strings over the whole line. Return True or False when a triple-quoted
+        string decides the line, None when the line is left to the generic rules."""
+        j, res, code = 0, None, False
+        if self.quote:
+            j = _close(line, 0, self.quote)
+            if j < 0:
+                return self.qdoc
+            res, self.quote = self.qdoc, None
+        while j < len(line):
+            c = line[j]
+            if c == "#":
+                break
+            if c not in "\"'":
+                code, j = code or not c.isspace(), j + 1
+                continue
+            q = c * 3 if line.startswith(c * 3, j) else c
+            k = j
+            while k > 0 and line[k - 1] in "rRbBuUfF":
+                k -= 1
+            first = res is None and len(q) == 3 and not line[:k].strip()
+            res, code = (True, code) if first else (res, True)
+            j = _close(line, j + len(q), q)
+            if j < 0:
+                if len(q) == 3:
+                    self.quote, self.qdoc = q, first
+                break
+        return None if res is None else res and not code
+
     def step(self, line):
         self.n += 1
         s = line.strip()
-        if self.quote:
-            if self.quote in line:
-                self.quote = None
-            return True
+        if self.py:
+            pydoc = self._py(line)
+            if pydoc is not None:
+                return pydoc
         doc, j = s.startswith("<!--") or (self.clike and s.startswith("*")), 0
         if self.block and self.n - self.start > MAX_BLOCK:
             self.block = False
@@ -91,8 +122,16 @@ class DocTracker:
             doc = True
         elif code and not (self.clike and s.startswith("*") and "*/" not in s):
             doc = False
-        if self.py and s[:3] in ('"""', "'''"):
-            doc = True
-            if s[3:].find(s[:3]) < 0:
-                self.quote = s[:3]
         return doc
+
+
+def _close(line, j, q):
+    """Index just past the first unescaped q at or after j, or -1."""
+    while j < len(line):
+        if line[j] == "\\":
+            j += 2
+        elif line.startswith(q, j):
+            return j + len(q)
+        else:
+            j += 1
+    return -1

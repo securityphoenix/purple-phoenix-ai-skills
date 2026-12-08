@@ -28,6 +28,10 @@ has "$J" '"infra/stack.yaml"' "CloudFormation template audited"
 C=$(python3 -I $S/pq_repo_audit.py iac-clean --json --fail-on low); rc=$?
 [ $rc -eq 0 ] && ok "clean Terraform + CloudFormation pass --fail-on low" || bad "clean IaC exit was $rc"
 [ "$(grep -c '"PQ-IAC-PQ-POLICY"' <<<"$C")" -eq 5 ] && ok "all 5 hybrid PQ policies confirmed" || bad "PQ policy confirmations"
+python3 -I test_misconfig.py >/dev/null 2>&1 && ok "misconfig unit tests" || bad "misconfig unit tests"
+M=$(python3 -I $S/pq_repo_audit.py misconfig --json)
+for r in PQ-GROUPS-NO-HYBRID; do has "$M" "\"$r\"" "rule $r fires"; done
+python3 -I $S/pq_repo_audit.py pq-clean --fail-on low >/dev/null; [ $? -eq 0 ] && ok "clean PQ config passes --fail-on low" || bad "clean PQ config"
 has "$J" '"deadline"' "P-256 CA cert is a deadline finding"
 grep -q 'EC PRIVATE KEY' <<<"$J" && bad "key material leaked into report" || ok "report never echoes key text"
 python3 -I $S/pq_repo_audit.py "$T" --exclude site >/dev/null; [ $? -eq 0 ] && ok "clean dir exits 0" || bad "clean dir not 0"

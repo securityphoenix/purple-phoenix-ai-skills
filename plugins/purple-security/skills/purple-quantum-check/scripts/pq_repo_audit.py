@@ -7,10 +7,14 @@ Matched secret values are never printed: a private-key finding reports file:line
 """
 import argparse, json, os, re, shutil, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pq_misconfig
+
 SEV = {"info": 0, "low": 1, "medium": 2, "high": 3, "deadline": 4, "critical": 5}
 # category -> rotation order from the Phoenix post (1 = rotate first)
 ORDER = {"leaked-key": 1, "p256-chain": 2, "p256-leaf": 3, "signing": 4, "es256-jwt": 5,
-         "ssh": 6, "tls-legacy": 7, "rsa": 8, "eddsa": 9, "p256-use": 3, "protocol-bound": 10, "no-hybrid": 11, "edge": 12}
+         "ssh": 6, "tls-legacy": 7, "rsa": 8, "eddsa": 9, "p256-use": 3, "protocol-bound": 10, "no-hybrid": 11, "edge": 12,
+         "pq-disabled": 7, "pq-draft": 7, "pq-config": 8, "pq-runtime": 10, "pq-claim": 12}
 # purple-quantum-check: skip this skill itself when it is installed into the audited project
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".venv", "venv", "__pycache__", ".next", "target", "purple-quantum-check"}
 SKIP_FILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock", "go.sum"}
@@ -206,6 +210,8 @@ def audit(root, exclude=()):
                 out.append({"rule": "PQ-P256-CERT", "severity": cf[0], "category": cf[1], "file": rel, "line": 1, "message": cf[2],
                             "fix": "Re-issue the chain from a P-384 or RSA CA before 15 March 2027; prove it on supported browsers and WebView2."})
         out.extend(iac_default_listeners(rel, text))
+        mis, owned = pq_misconfig.scan_text(rel, text)
+        out.extend(mis)
         for n, line in enumerate(text.splitlines(), 1):
             if len(line) > 2000:
                 continue
@@ -216,6 +222,9 @@ def audit(root, exclude=()):
             for rid, cat, sev, rx, msg, fix in COMPILED:
                 # an IaC policy finding already explains old TLS on this line
                 if rid == "PQ-TLS-OLD" and any(f["rule"] == "PQ-TLS-OLD" for f in iac):
+                    continue
+                # pq_misconfig already judged this group list
+                if rid in ("PQ-X25519-ALONE", "PQ-P256-NAME") and n in owned:
                     continue
                 if rx.search(line):
                     # never echo a key; show a short, trimmed line for everything else

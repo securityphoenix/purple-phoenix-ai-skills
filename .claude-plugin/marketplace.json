@@ -10,7 +10,7 @@
       "name": "purple-security",
       "source": "./plugins/purple-security",
       "description": "Four skills: /purple-scan (9 scan domains + per-finding fix guidance), /purple-graph-navigator (call graph, entry points, blast radius), /purple-dev-flow (index-then-scan loop), and /purple-quantum-check (repo and live-site audit for the P-256 CA deadline, ES256, RSA, old TLS and leaked keys; no Phoenix tenant needed).",
-      "version": "1.2.1",
+      "version": "1.3.0",
       "category": "security",
       "license": "MIT",
       "homepage": "https://phoenix.security",

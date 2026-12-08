@@ -12,6 +12,12 @@ FINGERPRINTS = [("x-vercel-id", "Vercel"), ("cf-ray", "Cloudflare"), ("x-kinsta-
                 ("x-amz-cf-id", "AWS CloudFront"), ("x-served-by", "Fastly"), ("x-azure-ref", "Azure Front Door")]
 
 
+def origin_of(url):
+    """scheme://host:port of a URL, with the default port filled in."""
+    u = urllib.parse.urlparse(url)
+    return (u.scheme, (u.hostname or "").lower(), u.port or (443 if u.scheme == "https" else 80))
+
+
 def fetch(url, timeout):
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "phoenix-pq-check/1"})
     t = time.time()
@@ -88,20 +94,24 @@ def main():
     result.update(grade=d["grade"], score=d["score"], hybrid_pq_groups=pq, old_tls=tls_old, static_rsa=static, edge=d["edge"].get("edge"),
                   gates=gates, actions=d.get("actions", []), probe_runtime=d.get("probe"))
     if a.origin:
-        result["cors_ok"] = cors in ("*", a.origin)
+        # a page served from the API's own origin needs no CORS header
+        same = origin_of(a.origin) == origin_of(a.api)
+        result["cors_same_origin"] = same
+        result["cors_ok"] = same or cors in ("*", a.origin.rstrip("/"))
     bad = [k for k, v in gates.items() if v]
     if a.json:
         print(json.dumps(result, indent=2))
     else:
+        verdict = "same-origin, ok" if result.get("cors_same_origin") else ("ok" if result.get("cors_ok") else "BLOCKED")
         print(f"API OK via {', '.join(plat) or 'unknown platform'}  CORS: {cors or 'none'}"
-              + (f"  (origin {a.origin}: {'ok' if result['cors_ok'] else 'BLOCKED'})" if a.origin else ""))
+              + (f"  (origin {a.origin}: {verdict})" if a.origin else ""))
         print(f"{a.host}:{a.port}  grade {d['grade']} ({d['score']}/100)  edge: {', '.join(d['edge'].get('edge') or []) or 'none detected'}")
         print(f"  hybrid PQ groups : {', '.join(pq) or 'NONE'}\n  P-256 CA in chain: {gates['p256_ca']}  (deadline 15 March 2027)")
         print(f"  TLS 1.0/1.1      : {', '.join(tls_old) or 'off'}\n  static-RSA suites: {', '.join(static) or 'off'}")
         for x in result["actions"]:
             print(f"  ACTION [{x['status']}] {x['what']} - {x['by']}")
         if d.get("probe", {}).get("mlkem") is False:
-            print("  NOTE: probe runtime lacks ML-KEM; PQ groups are 'unknown', not 'absent'. Use Node 22+/24.")
+            print("  NOTE: probe runtime lacks ML-KEM; PQ groups are 'unknown', not 'absent'. Use Node 22.20+ or 24.5+.")
     sys.exit(3 if bad else 0)
 
 

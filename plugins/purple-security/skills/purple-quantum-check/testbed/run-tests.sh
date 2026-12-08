@@ -20,9 +20,42 @@ J=$(python3 -I $S/pq_repo_audit.py "$T/site" --json); rc=$?
 for r in PQ-KEY-LEAK PQ-P256-CERT PQ-P256-NAME PQ-ES256 PQ-ED25519 PQ-RSA-2048 PQ-TLS-OLD PQ-LEGACY-CIPHER PQ-NO-HYBRID PQ-EDGE-MANAGED; do
   has "$J" "\"$r\"" "rule $r fires"
 done
+for r in PQ-IAC-DEFAULT-POLICY PQ-IAC-NO-PQ PQ-ACM-P256; do
+  has "$J" "\"$r\"" "rule $r fires"
+done
+sev() { python3 -I -c 'import json,sys; sys.exit(0 if any(x["rule"]==sys.argv[1] and x["severity"]==sys.argv[2] and x["file"].startswith(sys.argv[3]) for x in json.load(sys.stdin)["findings"]) else 1)' "$2" "$3" "$4" <<<"$1"; }
+sev "$J" PQ-IAC-DEFAULT-POLICY high infra/ && ok "PQ-IAC-DEFAULT-POLICY is high on IaC" || bad "PQ-IAC-DEFAULT-POLICY severity on IaC"
+sev "$J" PQ-TLS-OLD high infra/ && ok "IaC PQ-TLS-OLD is high" || bad "IaC PQ-TLS-OLD severity"
+has "$J" '"ELBSecurityPolicy-2016-08"' "old ELB policy flagged in Terraform"
+has "$J" '"infra/stack.yaml"' "CloudFormation template audited"
+C=$(python3 -I $S/pq_repo_audit.py iac-clean --json --fail-on low); rc=$?
+[ $rc -eq 0 ] && ok "clean Terraform + CloudFormation pass --fail-on low" || bad "clean IaC exit was $rc"
+[ "$(grep -c '"PQ-IAC-PQ-POLICY"' <<<"$C")" -eq 5 ] && ok "all 5 hybrid PQ policies confirmed" || bad "PQ policy confirmations"
+python3 -I test_misconfig.py >/dev/null 2>&1 && ok "misconfig unit tests" || bad "misconfig unit tests"
+python3 -I test_iac.py >/dev/null 2>&1 && ok "IaC listener unit tests" || bad "IaC listener unit tests"
+python3 -I test_probe_cors.py >/dev/null 2>&1 && ok "probe same-origin CORS tests" || bad "probe same-origin CORS tests"
+M=$(python3 -I $S/pq_repo_audit.py misconfig --json)
+for r in PQ-GROUPS-NO-HYBRID PQ-MLKEM-DISABLED PQ-TLS13-OFF PQ-DRAFT-NAME PQ-MLKEM-ALONE PQ-HYBRID-NOT-FIRST PQ-MLDSA-PUBLIC PQ-RUNTIME-OLD PQ-ORIGIN-LEG PQ-FALSE-CLAIM; do has "$M" "\"$r\"" "rule $r fires"; done
+for f in nginx.conf openssl.cnf server.go; do
+  python3 -I -c 'import json,sys; sys.exit(0 if any(x["rule"]=="PQ-GROUPS-NO-HYBRID" and x["file"]==sys.argv[1] for x in json.load(sys.stdin)["findings"]) else 1)' "$f" <<<"$M" && ok "PQ-GROUPS-NO-HYBRID fires on misconfig/$f" || bad "PQ-GROUPS-NO-HYBRID on misconfig/$f"
+done
+python3 -I $S/pq_repo_audit.py pq-clean --fail-on low >/dev/null; [ $? -eq 0 ] && ok "clean PQ config passes --fail-on low" || bad "clean PQ config"
 has "$J" '"deadline"' "P-256 CA cert is a deadline finding"
 grep -q 'EC PRIVATE KEY' <<<"$J" && bad "key material leaked into report" || ok "report never echoes key text"
 python3 -I $S/pq_repo_audit.py "$T" --exclude site >/dev/null; [ $? -eq 0 ] && ok "clean dir exits 0" || bad "clean dir not 0"
+mkdir "$T/prose"; printf 'ML-KEM (formerly CRYSTALS-Kyber) replaced Kyber.\nAs a last resort set `GODEBUG=tlsmlkem=0` for old peers.\n' > "$T/prose/README.md"
+python3 -I $S/pq_repo_audit.py "$T/prose" >/dev/null; [ $? -eq 0 ] && ok "Kyber prose and GODEBUG tip in README exit 0 (default --fail-on)" || bad "prose README gave a high finding"
+printf 'Chrome 131 removed X25519Kyber768Draft00.\nSet GODEBUG=tlsmlkem=0 as a last resort.\n' > "$T/prose/tls.mdx"
+printf '{"a": "Remove X25519Kyber768Draft00 from your config"}\n' > "$T/prose/en.json"; mkdir "$T/prose/locales"; mv "$T/prose/en.json" "$T/prose/locales/en.json"
+printf '/**\n * Older peers used X25519Kyber768Draft00.\n */\n' > "$T/prose/tls.js"
+python3 -I $S/pq_repo_audit.py "$T/prose" >/dev/null; [ $? -eq 0 ] && ok "mdx, i18n json and JSDoc mentions exit 0" || bad "doc text gave a high finding"
+
+mkdir "$T/ff"; printf 'a\x0cb\nssl_ecdh_curve X25519MLKEM768:prime256v1;\nkey: secp256r1\n' > "$T/ff/nginx.conf"
+FF=$(python3 -I $S/pq_repo_audit.py "$T/ff" --json)
+python3 -I -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["rule"]=="PQ-P256-NAME"]; sys.exit(0 if [x["line"] for x in f]==[3] else 1)' <<<"$FF" && ok "form feed: exactly one PQ-P256-NAME, at line 3, none at line 2" || bad "form feed line split disagrees with audit (PQ-P256-NAME)"
+cp -R $S "$T/s"; rm -rf "$T/s/__pycache__"
+python3 -I "$T/s/pq_repo_audit.py" "$T/ff" >/dev/null 2>&1
+[ ! -e "$T/s/__pycache__" ] && ok "audit writes no __pycache__ next to its scripts" || bad "audit wrote __pycache__ into the scripts dir"
 
 [ -n "${SKIP_DOCKER:-}" ] && { exit $fail; }
 echo "== 2. live probe through docker =="
@@ -40,4 +73,6 @@ python3 -I $S/pq_probe_check.py --api http://localhost:8080/nope --host vuln.exa
 python3 -I $S/pq_probe_check.py --api http://localhost:1/api/pq-scan --host vuln.example.com | grep -q 'unreachable' && ok "closed port diagnosed" || bad "closed port"
 python3 -I $S/pq_probe_check.py --api http://localhost:8080/healthz --host vuln.example.com | grep -q 'not-json' && ok "non-JSON diagnosed" || bad "non-json"
 python3 -I $S/pq_probe_check.py --api $A --host not_a_host | grep -q 'bad-request' && ok "bad host rejected" || bad "bad host"
+python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin http://localhost:8080 | grep -q 'same-origin, ok' && ok "same-origin page not flagged for CORS" || bad "same-origin CORS"
+python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin https://other.example | grep -q 'BLOCKED' && ok "cross-origin page without CORS flagged" || bad "cross-origin CORS"
 exit $fail

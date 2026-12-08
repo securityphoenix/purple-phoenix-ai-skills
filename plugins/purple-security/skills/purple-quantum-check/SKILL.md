@@ -41,17 +41,27 @@ Exit code `1` when a finding is at or above `--fail-on` (default `high`). Skip f
 Where it looks, in the order crypto hides from a dependency scan:
 
 1. TLS termination config (nginx, Caddy, HAProxy, Traefik, Terraform `min_tls_version`)
+   and AWS TLS security policies in Terraform and CloudFormation (YAML or JSON): ELB `ssl_policy` / `SslPolicy`,
+   CloudFront `minimum_protocol_version` / `MinimumProtocolVersion`, API Gateway `security_policy` / `SecurityPolicy`,
+   ACM `key_algorithm` / `KeyAlgorithm`. An HTTPS or TLS listener with no policy is flagged, because AWS then
+   applies `ELBSecurityPolicy-2016-08` (TLS 1.0, no post-quantum). An HTTP listener that only redirects to HTTPS is not flagged.
 2. Hosting/CDN files (`vercel.json`, `netlify.toml`, `wrangler.toml`, `.htaccess`) → flags `PQ-EDGE-MANAGED`: run Step 2
 3. Service auth: `ES256` JWTs, key generation sizes
 4. Committed certificates: parsed with the `openssl` CLI when present → P-256 **CA** = `deadline`
 5. Committed private keys → `critical` (the value is never printed)
 6. Application code constants (curve names, `modulusLength`, `ssh-keygen -t`)
+7. Post-quantum set the wrong way: group lists (including `-Djdk.tls.namedGroups` in `JAVA_OPTS`, `.env`, Dockerfile `ENV`, compose lists, systemd
+   `Environment=`, Maven `<argLine>`, k8s `value:` and `System.setProperty`), Go switches, TLS max version, draft names, runtime versions, edge-to-origin hops, false claims
 
 | Rule | Severity | Means |
 |---|---|---|
 | `PQ-KEY-LEAK` | critical | Private key in the repo. Incident. Rotate first. |
 | `PQ-P256-CERT` | deadline / high | Committed cert with a P-256 key. CA → deadline 15 March 2027; leaf → next renewal. |
-| `PQ-TLS-OLD` | high | TLS 1.0/1.1 or SSL enabled. |
+| `PQ-TLS-OLD` | high | TLS 1.0/1.1 or SSL enabled, including AWS policies such as `ELBSecurityPolicy-2016-08`, CloudFront `TLSv1_2016`, API Gateway `TLS_1_0`. |
+| `PQ-IAC-DEFAULT-POLICY` | high | AWS HTTPS/TLS listener with no `ssl_policy` / `SslPolicy`: AWS applies `ELBSecurityPolicy-2016-08`. |
+| `PQ-ACM-P256` | medium | ACM certificate requested with `EC_prime256v1`. Move at next renewal. |
+| `PQ-IAC-NO-PQ` | low | Modern AWS policy without hybrid post-quantum. Use `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`, CloudFront `TLSv1.2_2021`, API Gateway `SecurityPolicy_*_PQ_*`. |
+| `PQ-IAC-PQ-POLICY` | info | Confirmation: the AWS policy offers hybrid post-quantum. Still prove it with Step 2. |
 | `PQ-LEGACY-CIPHER` | high | Static RSA (`kRSA`, `AES128-SHA`), 3DES, RC4. |
 | `PQ-RSA-1024` | high | Too small. |
 | `PQ-P256-NAME` | medium | P-256 named in code/config. Decide: CA, leaf, ECDH or JWT. |
@@ -59,8 +69,22 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-RSA-2048` | low | Fine today. Use RSA-3072 for new roots. Do not panic-rotate. |
 | `PQ-ED25519`, `PQ-X25519-ALONE`, `PQ-SSH-KEY` | low | Classical. No new long-lived dependencies; offer the hybrid. |
 | `PQ-NO-HYBRID` | low | TLS config present, no `X25519MLKEM768` anywhere. |
+| `PQ-GROUPS-NO-HYBRID` | medium | An explicit group or curve list has no hybrid entry. The server cannot negotiate post-quantum. A `Groups =` line counts only when it names a known group. |
+| `PQ-MLKEM-DISABLED` | high | Go has `tlsmlkem=0` or `tlskyber=0`. Go turns its default hybrid off. Four forms: a `GODEBUG` line, `//go:debug` in code, a `godebug` block in `go.mod`, and a k8s `name: GODEBUG` with `value:` on the next line. |
+| `PQ-TLS13-OFF` | medium | Maximum TLS version is below 1.3, or the protocol list has no TLS 1.3. Hybrid key exchange needs TLS 1.3. |
+| `PQ-DRAFT-NAME` | high | A draft TLS group name (such as `X25519Kyber768Draft00`) or a `dilithium2/3/5` value. Chrome 131 removed the draft. Use `X25519MLKEM768`. A library, import or package name with Kyber in it is `info`. |
+| `PQ-MLKEM-ALONE` | medium | A group list with pure `MLKEM512/768/1024` and no hybrid. Many clients offer only the hybrid. |
+| `PQ-HYBRID-NOT-FIRST` | low | A classical group comes before the first hybrid group. Put the hybrid first. |
+| `PQ-MLDSA-PUBLIC` | medium | A TLS server certificate or key names ML-DSA. Browsers do not trust ML-DSA chains on public TLS. |
+| `PQ-RUNTIME-OLD` | medium | Go below 1.24, Node below 22.20 (or 23, or 24 before 24.5), or an OpenSSL pin below 3.5. A Dockerfile that installs a TLS server on an older distro (Debian before trixie, Ubuntu before 26.04) is a lead only: `low`. |
+| `PQ-ORIGIN-LEG` | info | Config shows an edge-to-origin TLS hop. The edge probe does not cover it. |
+| `PQ-FALSE-CLAIM` | low | Text, a comment or a `.md` file calls a classical algorithm quantum-safe, quantum-resistant or quantum-proof. Judged per sentence. A sentence with a negation is skipped. |
 | `PQ-PROTO-CURVE` | info | secp256k1 / Brainpool / BLS12-381: ask the protocol owner. |
 | `PQ-EDGE-MANAGED` | info | A host or CDN terminates TLS. The repo cannot prove the edge. |
+
+In prose files, the rules from `PQ-GROUPS-NO-HYBRID` to `PQ-ORIGIN-LEG` run only on group lists. `PQ-FALSE-CLAIM` runs on all text. The older rules (`PQ-P256-NAME`, `PQ-LEGACY-CIPHER` and so on) still run on prose. Prose files are `.md`, `.mdx`, `.markdown`, `.rst`, `.txt`,
+`.adoc`, `.html`, `.htm`, `.ipynb`, `.tex`, `.org`, and `.json` in a folder such as `locales` or `i18n`. A `GODEBUG` or draft-name
+match on a doc-comment line is not reported as `high`. Group lists and `//go:debug` lines are not skipped.
 
 A text match is a lead, not proof. For every `medium` finding, read the cited `file:line` and state what the key does
 (CA, leaf, key exchange, token signing) before you report it. Do not report `P-256` in a comment or a test as a live risk.
@@ -72,7 +96,7 @@ A text match is a lead, not proof. For every `medium` finding, read the cited `f
 The probe is an HTTP API: `GET <api>?host=<hostname>&port=443` that returns JSON with
 `grade`, `protocols`, `key_exchange`, `chain`, `legacy_ciphers`, `edge`, `actions`.
 Phoenix runs a public one behind the Quantum Readiness Check page; you can deploy your own (`testbed/pq-scan.js`
-is a Vercel function: put it at `api/pq-scan.js`, Node 24, `maxDuration` 60).
+is a Vercel function: put it at `api/pq-scan.js`, Node 24.5+, `maxDuration` 60).
 
 ```bash
 python3 scripts/pq_probe_check.py --api https://<probe-host>/api/pq-scan --host www.example.com
@@ -96,6 +120,9 @@ The script first proves the API is usable, then reads the scan. Exit `0` = clean
 Gates the script reports from a successful scan: `p256_ca` (deadline), `no_hybrid_pq`, `tls_1_0_1_1`, `static_rsa`,
 plus the CDN in front (`edge`). With a CDN, the scan sees the **client-to-edge** leg only. Say so, and tell the user
 to check the edge-to-origin leg separately.
+
+If the repo audit gave `PQ-GROUPS-NO-HYBRID` or `PQ-TLS13-OFF`, the live probe will show `no_hybrid_pq`.
+Fix the config first. Then probe again.
 
 Only scan hosts the user owns or is authorised to test. The probe makes ordinary TLS handshakes, nothing more.
 
@@ -133,11 +160,20 @@ For leaked keys, hand over to `purple-scan` (`scan_secret`) for full secret cove
 
 - `vulnsite`: a TLS server with a P-384 root → P-256 intermediate → RSA-2048 leaf, TLS 1.0, static RSA and CBC-SHA1 on. Keys are generated inside the container at start.
 - `probe`: the probe API on `http://localhost:8080/api/pq-scan`.
-- `sample-site/`: a small repo with ES256, RSA-2048, Ed25519, TLS 1.0 nginx and a `vercel.json`.
+- `sample-site/`: a small repo with ES256, RSA-2048, Ed25519, TLS 1.0 nginx, a `vercel.json`, and weak AWS
+  Terraform and CloudFormation in `infra/` (old ELB policy, a listener with no policy, API Gateway `TLS_1_0`, ACM P-256).
+- `misconfig/`: weak post-quantum settings, one per rule (group lists, `GODEBUG`, TLS max version, draft names,
+  ML-DSA certificate, old runtimes, false claims). Each rule must fire.
+- `pq-clean/`: correct post-quantum settings. It must give no finding.
+- `iac-clean/`: Terraform and CloudFormation with hybrid post-quantum AWS policies. It must pass `--fail-on low`.
 
 ```bash
 cd testbed && ./run-tests.sh            # static audit + live probe + connectivity failure cases
 SKIP_DOCKER=1 ./run-tests.sh            # static audit only
 ```
+
+Client, CDN and runtime compatibility (which clients send `X25519MLKEM768`, who the P-256 CA rule
+affects, what the scripts need): see `COMPATIBILITY.md`. When a user asks "will turning on the hybrid
+break my clients?", answer from that file and tell them to test their own proxies.
 
 Video walkthrough: <https://youtu.be/CLo-jAIlRoU>

@@ -9,6 +9,30 @@ The version here tracks the **skills and plugin**, not the Phoenix Purple backen
 
 ---
 
+## [1.3.0] — 2026-12-08
+
+### Added
+
+- **AWS policy checks for Terraform and CloudFormation** in `purple-quantum-check`. The repo audit
+  reads ELB, CloudFront, API Gateway and ACM settings. It flags old TLS policies, listeners with
+  no policy, P-256 ACM certificates and policies with no hybrid post-quantum.
+- **Post-quantum misconfiguration checks** in `purple-quantum-check`. The repo audit now finds
+  settings that switch post-quantum off or set it wrongly: group lists with no hybrid group,
+  Go switches (`GODEBUG`, `//go:debug`, `go.mod`, k8s), TLS 1.3 off, Kyber draft names, pure ML-KEM, a classical group before the
+  hybrid, ML-DSA on public TLS, old Go, Node (22.20+ or 24.5+ needed) and OpenSSL versions, edge-to-origin hops and false
+  quantum-safe claims. The misconfiguration checks skip prose files (`.md`, `.rst`, `.txt` and
+  similar), except for group lists and false claims. In doc comments, the checks do not report a
+  `high` finding for a `GODEBUG` variable or a draft name in plain text. They still report group lists,
+  `//go:debug` lines and other findings, such as TLS 1.3 off.
+- **`COMPATIBILITY.md`**: which clients send `X25519MLKEM768`, who the P-256 CA rule affects and
+  what the scripts need.
+
+### Fixed
+
+- **The probe check no longer reports `BLOCKED` CORS** for a page on the API's own origin.
+
+---
+
 ## [1.2.1] — 2026-12-07
 
 ### Added

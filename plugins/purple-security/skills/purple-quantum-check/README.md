@@ -20,7 +20,7 @@ first. It needs Python 3 and nothing else: no account, no API key, no Phoenix te
 
 | Mode | Script | Finds |
 |---|---|---|
-| **Repo audit** | `scripts/pq_repo_audit.py` | P-256 CA and leaf certificates in the repo, ES256 JWTs, ECDH P-256 (`secp256r1`, `prime256v1`), standalone X25519, Ed25519 and Ed448, RSA-2048 and RSA-1024, TLS 1.0 and 1.1, static-RSA, 3DES and RC4 cipher suites, committed private keys, TLS config with no hybrid post-quantum group, and hosting files that move TLS to a CDN |
+| **Repo audit** | `scripts/pq_repo_audit.py` | P-256 CA and leaf certificates in the repo, ES256 JWTs, ECDH P-256 (`secp256r1`, `prime256v1`), standalone X25519, Ed25519 and Ed448, RSA-2048 and RSA-1024, TLS 1.0 and 1.1, static-RSA, 3DES and RC4 cipher suites, committed private keys, TLS config with no hybrid post-quantum group, hosting files that move TLS to a CDN, and AWS TLS security policies in Terraform and CloudFormation (ELB listeners, including listeners with no policy, CloudFront, API Gateway, ACM key type), and settings that switch post-quantum off or set it wrongly (group lists, Go switches, TLS 1.3 off, Kyber drafts, pure ML-KEM, old runtimes, false claims). In prose files such as `.md`, the misconfiguration checks run only on group lists and false claims |
 | **Live probe** | `scripts/pq_probe_check.py` | The certificate chain the site really serves (the P-256 CA check), the negotiated key-exchange group, TLS versions, legacy cipher suites, and the CDN in front |
 
 Why two modes: a repo shows what you meant to configure. A live handshake shows what clients
@@ -85,6 +85,13 @@ phoenix.security:443  grade D (55/100)  edge: Cloudflare
 
 The site already negotiates the hybrid post-quantum group, but its CDN-issued certificate chains
 up through a P-256 intermediate. A repo scan cannot find this. Only the live probe can.
+
+## Compatibility
+
+[COMPATIBILITY.md](COMPATIBILITY.md) is the quantum compatibility assessment. It lists which
+clients send `X25519MLKEM768` (tested: OpenSSL 3.5+, Node 24, curl on OpenSSL; LibreSSL 3.3.6
+does not), what the 15 March 2027 P-256 CA rule breaks, how Vercel and Cloudflare edges score
+today, and what the skill needs to run (Python 3.8+, optional `openssl`, Docker for the test bed).
 
 ## Test bed
 

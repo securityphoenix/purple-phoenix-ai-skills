@@ -41,10 +41,12 @@ Exit code `1` when a finding is at or above `--fail-on` (default `high`). Skip f
 Where it looks, in the order crypto hides from a dependency scan:
 
 1. TLS termination config (nginx, Caddy, HAProxy, Traefik, Terraform `min_tls_version`)
-   and AWS TLS security policies in Terraform and CloudFormation (YAML or JSON): ELB `ssl_policy` / `SslPolicy`,
+   and AWS TLS security policies in Terraform (`.tf` and Terraform JSON such as `.tf.json`) and CloudFormation (YAML or JSON): ELB `ssl_policy` / `SslPolicy`,
    CloudFront `minimum_protocol_version` / `MinimumProtocolVersion`, API Gateway `security_policy` / `SecurityPolicy`,
    ACM `key_algorithm` / `KeyAlgorithm`. An HTTPS or TLS listener with no policy is flagged, because AWS then
    applies `ELBSecurityPolicy-2016-08` (TLS 1.0, no post-quantum). An HTTP listener that only redirects to HTTPS is not flagged.
+   The AWS checks ignore comments in `.tf` and YAML files. The policy must be the listener's own `ssl_policy` argument or a direct
+   `SslPolicy` key of `Properties`. The AWS checks do not run on prose files, so a policy named in a `.md` file gives no finding.
 2. Hosting/CDN files (`vercel.json`, `netlify.toml`, `wrangler.toml`, `.htaccess`) → flags `PQ-EDGE-MANAGED`: run Step 2
 3. Service auth: `ES256` JWTs, key generation sizes
 4. Committed certificates: parsed with the `openssl` CLI when present → P-256 **CA** = `deadline`
@@ -58,9 +60,10 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-KEY-LEAK` | critical | Private key in the repo. Incident. Rotate first. |
 | `PQ-P256-CERT` | deadline / high | Committed cert with a P-256 key. CA → deadline 15 March 2027; leaf → next renewal. |
 | `PQ-TLS-OLD` | high | TLS 1.0/1.1 or SSL enabled, including AWS policies such as `ELBSecurityPolicy-2016-08`, CloudFront `TLSv1_2016`, API Gateway `TLS_1_0`. |
-| `PQ-IAC-DEFAULT-POLICY` | high | AWS HTTPS/TLS listener with no `ssl_policy` / `SslPolicy`: AWS applies `ELBSecurityPolicy-2016-08`. |
+| `PQ-IAC-DEFAULT-POLICY` | high | AWS HTTPS/TLS listener with no `ssl_policy` / `SslPolicy` of its own (Terraform, Terraform JSON, CloudFormation): AWS applies `ELBSecurityPolicy-2016-08`. A policy named only in a comment does not count. |
 | `PQ-ACM-P256` | medium | ACM certificate requested with `EC_prime256v1`. Move at next renewal. |
-| `PQ-IAC-NO-PQ` | low | Modern AWS policy without hybrid post-quantum. Use `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`, CloudFront `TLSv1.2_2021`, API Gateway `SecurityPolicy_*_PQ_*`. |
+| `PQ-IAC-NO-PQ` | low | ELB or API Gateway policy without hybrid post-quantum. Use `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` or API Gateway `SecurityPolicy_*_PQ_*`. CloudFront never gives this finding. |
+| `PQ-IAC-OLD-POLICY` | low | CloudFront policy older than `TLSv1.2_2021` (for example `TLSv1.2_2018`, `TLSv1.2_2019`). AWS turns on hybrid post-quantum for every CloudFront policy, so this is a TLS floor finding. `TLSv1.2_2021`, `TLSv1.2_2025` and `TLSv1.3_2025` are current. |
 | `PQ-IAC-PQ-POLICY` | info | Confirmation: the AWS policy offers hybrid post-quantum. Still prove it with Step 2. |
 | `PQ-LEGACY-CIPHER` | high | Static RSA (`kRSA`, `AES128-SHA`), 3DES, RC4. |
 | `PQ-RSA-1024` | high | Too small. |
@@ -69,14 +72,14 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-RSA-2048` | low | Fine today. Use RSA-3072 for new roots. Do not panic-rotate. |
 | `PQ-ED25519`, `PQ-X25519-ALONE`, `PQ-SSH-KEY` | low | Classical. No new long-lived dependencies; offer the hybrid. |
 | `PQ-NO-HYBRID` | low | TLS config present, no `X25519MLKEM768` anywhere. |
-| `PQ-GROUPS-NO-HYBRID` | medium | An explicit group or curve list has no hybrid entry. The server cannot negotiate post-quantum. A `Groups =` line counts only when it names a known group. |
-| `PQ-MLKEM-DISABLED` | high | Go has `tlsmlkem=0` or `tlskyber=0`. Go turns its default hybrid off. Four forms: a `GODEBUG` line, `//go:debug` in code, a `godebug` block in `go.mod`, and a k8s `name: GODEBUG` with `value:` on the next line. |
-| `PQ-TLS13-OFF` | medium | Maximum TLS version is below 1.3, or the protocol list has no TLS 1.3. Hybrid key exchange needs TLS 1.3. |
+| `PQ-GROUPS-NO-HYBRID` | medium | An explicit group or curve list has no hybrid entry. The server cannot negotiate post-quantum. A `Groups =` line counts only when it names a known group. A trailing ` # comment` is ignored. A `DEFAULT` entry makes the list unknown, so there is no finding. A `-group` entry removes that group from the entries before it. YAML lists may put their `- item` lines at the key's own indent. |
+| `PQ-MLKEM-DISABLED` | high | Go has `tlsmlkem=0` or `tlskyber=0`. Go turns its default hybrid off. Four forms: a `GODEBUG` line, `//go:debug` in code, a `godebug` block in `go.mod`, and a k8s `name: GODEBUG` with `value:` on the next line. A `//` comment inside a `godebug` block is not a setting. |
+| `PQ-TLS13-OFF` | medium | Maximum TLS version is below 1.3, or the protocol list has no TLS 1.3. Hybrid key exchange needs TLS 1.3. For nginx `ssl_protocols` and Apache `SSLProtocol`, the check reads the tokens in order, in any case: `all`, `+x`, `-x` and bare names. It ignores a trailing comment. |
 | `PQ-DRAFT-NAME` | high | A draft TLS group name (such as `X25519Kyber768Draft00`) or a `dilithium2/3/5` value. Chrome 131 removed the draft. Use `X25519MLKEM768`. A library, import or package name with Kyber in it is `info`. |
 | `PQ-MLKEM-ALONE` | medium | A group list with pure `MLKEM512/768/1024` and no hybrid. Many clients offer only the hybrid. |
 | `PQ-HYBRID-NOT-FIRST` | low | A classical group comes before the first hybrid group. Put the hybrid first. |
 | `PQ-MLDSA-PUBLIC` | medium | A TLS server certificate or key names ML-DSA. Browsers do not trust ML-DSA chains on public TLS. |
-| `PQ-RUNTIME-OLD` | medium | Go below 1.24, Node below 22.20 (or 23, or 24 before 24.5), or an OpenSSL pin below 3.5. A Dockerfile that installs a TLS server on an older distro (Debian before trixie, Ubuntu before 26.04) is a lead only: `low`. |
+| `PQ-RUNTIME-OLD` | medium | Go below 1.24, Node below 22.20 (or 23, or 24 before 24.5), or an OpenSSL pin below 3.5. A Dockerfile that installs a TLS server on an older distro (Debian before trixie, Ubuntu before 26.04) is a lead only: `low`. This includes a language image on an old Debian or Ubuntu tag, such as `node:24-bookworm`, when the final stage installs nginx or a similar server. The image alone gives no finding. |
 | `PQ-ORIGIN-LEG` | info | Config shows an edge-to-origin TLS hop. The edge probe does not cover it. |
 | `PQ-FALSE-CLAIM` | low | Text, a comment or a `.md` file calls a classical algorithm quantum-safe, quantum-resistant or quantum-proof. Judged per sentence. A sentence with a negation is skipped. |
 | `PQ-PROTO-CURVE` | info | secp256k1 / Brainpool / BLS12-381: ask the protocol owner. |
@@ -84,7 +87,7 @@ Where it looks, in the order crypto hides from a dependency scan:
 
 In prose files, the rules from `PQ-GROUPS-NO-HYBRID` to `PQ-ORIGIN-LEG` run only on group lists. `PQ-FALSE-CLAIM` runs on all text. The older rules (`PQ-P256-NAME`, `PQ-LEGACY-CIPHER` and so on) still run on prose. Prose files are `.md`, `.mdx`, `.markdown`, `.rst`, `.txt`,
 `.adoc`, `.html`, `.htm`, `.ipynb`, `.tex`, `.org`, and `.json` in a folder such as `locales` or `i18n`. A `GODEBUG` or draft-name
-match on a doc-comment line is not reported as `high`. Group lists and `//go:debug` lines are not skipped.
+match on a doc-comment line is not reported as `high`. Docstrings with a string prefix (`r"""`, `f"""`, `b"""`) count as doc comments. Group lists and `//go:debug` lines are not skipped.
 
 A text match is a lead, not proof. For every `medium` finding, read the cited `file:line` and state what the key does
 (CA, leaf, key exchange, token signing) before you report it. Do not report `P-256` in a comment or a test as a live risk.
@@ -96,14 +99,24 @@ A text match is a lead, not proof. For every `medium` finding, read the cited `f
 The probe is an HTTP API: `GET <api>?host=<hostname>&port=443` that returns JSON with
 `grade`, `protocols`, `key_exchange`, `chain`, `legacy_ciphers`, `edge`, `actions`.
 Phoenix runs a public one behind the Quantum Readiness Check page; you can deploy your own (`testbed/pq-scan.js`
-is a Vercel function: put it at `api/pq-scan.js`, Node 24.5+, `maxDuration` 60).
+is a Vercel function: put it at `api/pq-scan.js`, Node 22.20+ in Node 22, 24.5+ in Node 24 or Node 25+, `maxDuration` 60).
+A copy sends no `Access-Control-Allow-Origin` header. A page on another origin needs the header for its origin, or the API must run on the page origin.
 
 ```bash
 python3 scripts/pq_probe_check.py --api https://<probe-host>/api/pq-scan --host www.example.com
 python3 scripts/pq_probe_check.py --api https://<probe-host>/api/pq-scan --host www.example.com --origin https://www.example.com --json
 ```
 
-The script first proves the API is usable, then reads the scan. Exit `0` = clean, `2` = API not usable, `3` = host failed a gate.
+The script first proves the API is usable, then reads the scan. A bad port in `--api` or `--origin` exits `2` with no request.
+
+| Exit | Means |
+|---|---|
+| `0` | Every gate is known and passes |
+| `2` | API not usable |
+| `3` | A gate failed |
+| `4` | No gate failed, but at least one gate is unknown (inconclusive). `--json` shows `"inconclusive": true` |
+
+Exit `4` is not a pass. A CI step that accepts it must say so, for example `|| [ $? -eq 4 ]`.
 
 | `diagnosis` | Cause | Fix |
 |---|---|---|
@@ -118,11 +131,13 @@ The script first proves the API is usable, then reads the scan. Exit `0` = clean
 | `bad-request` | Host is not a public hostname, or port is not 443/8443 | Pass a bare public hostname |
 
 Gates the script reports from a successful scan: `p256_ca` (deadline), `no_hybrid_pq`, `tls_1_0_1_1`, `static_rsa`,
-plus the CDN in front (`edge`). With a CDN, the scan sees the **client-to-edge** leg only. Say so, and tell the user
+plus the CDN in front (`edge`). `no_hybrid_pq` is `null` when the probe runtime has no ML-KEM (Node 23, or Node before 22.20, or 24.0 to 24.4): the result is unknown, not absent. With `--origin`, `cors_same_origin` is true only when the origin, the API and the final URL after redirects share one origin. With a CDN, the scan sees the **client-to-edge** leg only. Say so, and tell the user
 to check the edge-to-origin leg separately.
 
-If the repo audit gave `PQ-GROUPS-NO-HYBRID` or `PQ-TLS13-OFF`, the live probe will show `no_hybrid_pq`.
-Fix the config first. Then probe again.
+If the repo audit gave `PQ-GROUPS-NO-HYBRID` or `PQ-TLS13-OFF`, the live probe can show `no_hybrid_pq`,
+but only when both checks cover the same deployed endpoint and the same TLS leg. A classical-only origin config can sit
+behind a CDN that already negotiates the hybrid with clients. A test fixture or an unused config can also trigger the static rules.
+When you cannot show that the config serves the probed host, probe first. Then fix the config and probe again.
 
 Only scan hosts the user owns or is authorised to test. The probe makes ordinary TLS handshakes, nothing more.
 

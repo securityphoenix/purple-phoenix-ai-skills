@@ -20,13 +20,14 @@ classical `X25519` or `secp256r1`. They do not fail, so you can turn on the hybr
 | Client | Version | Sends `X25519MLKEM768` | Source |
 |---|---|---|---|
 | OpenSSL | 3.5 and later (tested 4.1.0) | Yes, in the default groups | tested |
-| Node.js | 24 (tested v24.22.2, OpenSSL 4.1.0) | Yes | tested |
+| Node.js | 22.20 and later in Node 22, 24.5 and later in Node 24, 25 and later (tested v24.22.2, OpenSSL 4.1.0). Node 23 and Node 24.0 to 24.4: **No** | Yes, from the listed versions | tested (v24.22.2); ranges from section 4 |
 | curl | 8.x built on OpenSSL 3.5+ (tested 8.23.0 / OpenSSL 4.1.0) | Yes | tested |
 | Python `ssl` / `urllib` | Any version linked to OpenSSL 3.5+ (tested 3.11 / OpenSSL 3.5.9) | Yes, through the OpenSSL defaults | vendor (OpenSSL defaults) |
 | LibreSSL | 3.3.6 (stock macOS `/usr/bin/openssl`) | **No**. Falls back to `X25519` | tested |
 | Chrome, Edge | 131 and later | Yes, on by default | vendor |
 | Firefox | 132 and later (desktop) | Yes, on by default | vendor |
-| Safari (iOS, macOS) | 26 and later | Yes | vendor |
+| Safari (iOS, macOS) | 26 and later, on macOS Tahoe 26 or iOS 26 or later. Safari uses the OS TLS stack, so the OS version sets the support | Yes | vendor |
+| Chrome, Edge on iOS | They use the iOS network stack | Not verified | not verified |
 | Go `crypto/tls` | 1.24 and later | Yes, on by default | vendor |
 | Java (JSSE) | Check your JDK release notes | Depends on the release | not verified |
 
@@ -97,16 +98,30 @@ The source for the date and the rule is the Phoenix Security analysis
 
 Without the `openssl` CLI, the repo audit skips the certificate check. Every other rule still runs.
 
-The probe API (`testbed/pq-scan.js`) needs **Node 22.20 or later**, and Node 24.5 or later is
-recommended. An older runtime has no ML-KEM, so the probe reports the hybrid groups as
-`unknown`, not `absent`. The probe check prints a `NOTE` when this happens.
+The probe API (`testbed/pq-scan.js`) needs a Node runtime with ML-KEM: **22.20 or later in
+Node 22, 24.5 or later in Node 24, or Node 25 or later**. Node 23 and Node 24.0 to 24.4 have
+no ML-KEM. On such a runtime, the probe API reports the hybrid groups as `unknown`, not
+`absent`. The probe check then:
+
+- prints a `NOTE` and `hybrid PQ groups : UNKNOWN`;
+- sets `gates.no_hybrid_pq` to `null` and `"inconclusive"` to `true` in the `--json` output;
+- exits with code 4 when no other gate failed. A failed gate (exit 3) still wins.
+
+Exit 4 means the result is inconclusive. It is not a pass. Run the probe on a newer Node
+runtime and run the check again. In CI, a pipeline that must accept an inconclusive result
+can add `|| [ $? -eq 4 ]` after the command. Do this only when you accept that the hybrid
+check did not run.
+
+Probe check exit codes: 0 = every gate known and passing, 2 = API not usable (this includes a
+bad port in `--api` or `--origin`), 3 = a gate failed, 4 = no gate failed and at least one gate
+unknown.
 
 Runtime floors the audit checks (`PQ-RUNTIME-OLD`), checked 8 Dec 2026:
 
 | Runtime | Floor for hybrid post-quantum key exchange |
 |---|---|
 | Go | 1.24 |
-| Node | 24.5 and later, or 22.20 and later, or 25 and later. 22.20.0 bundles OpenSSL 3.5.2 and 24.5.0 bundles OpenSSL 3.5.1. Node 23 and 24.0 to 24.4 have OpenSSL 3.0 |
+| Node | 22.20 and later in Node 22, 24.5 and later in Node 24, or 25 and later. 22.20.0 bundles OpenSSL 3.5.2 and 24.5.0 bundles OpenSSL 3.5.1. Node 23 and 24.0 to 24.4 have OpenSSL 3.0 |
 | OpenSSL | 3.5 |
 | Debian | trixie (OpenSSL 3.5). bullseye has 1.1.1, bookworm has 3.0 |
 | Ubuntu | 26.04 (OpenSSL 3.5). 20.04 has 1.1.1, 22.04 and 24.04 have 3.0 |
@@ -119,8 +134,11 @@ Runtime floors the audit checks (`PQ-RUNTIME-OLD`), checked 8 Dec 2026:
 
 CORS: the public API sends no `Access-Control-Allow-Origin` header. A page on the same
 origin as the API (for example the Quantum Readiness Check page) needs none. A page on
-another origin cannot call the API from the browser. Deploy your own copy of
-`testbed/pq-scan.js` for that. Pass `--origin` to check this:
+another origin cannot read the API response in the browser. A copy of `testbed/pq-scan.js`
+does not fix this: it also sends no `Access-Control-Allow-Origin` header. Do one of two things.
+Add the header for the page origin to your copy, or run the API on the page origin. The
+same-origin verdict follows redirects: if the API redirects to another origin, the verdict is
+not same-origin. Pass `--origin` to check this:
 
 ```bash
 python3 scripts/pq_probe_check.py --api https://quantumready.securityphoenix.com/api/pq-scan --host phoenix.security --origin https://quantumready.securityphoenix.com

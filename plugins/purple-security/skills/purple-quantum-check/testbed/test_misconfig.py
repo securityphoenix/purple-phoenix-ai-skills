@@ -77,6 +77,13 @@ class OffSwitches(unittest.TestCase):
                  "httpd.conf": "SSLProtocol -all +TLSv1.2\n", "start.sh": "node --tls-max-v1.2 server.js\n"}
         for rel, t in cases.items():
             self.assertIn("PQ-TLS13-OFF", rules(t, rel), rel)
+    def test_tls13_value_is_clean(self):
+        cases = {"s.go": "MaxVersion: tls.VersionTLS13,\n", "s.js": "maxVersion: 'TLSv1.3'\n",
+                 "s.py": "ctx.maximum_version = ssl.TLSVersion.TLSv1_3\n",
+                 "haproxy.cfg": "ssl-default-bind-options ssl-max-ver TLSv1.3\n", "gw.yaml": "tlsMaxProtocolVersion: TLSV1_3\n",
+                 "envoy.yaml": "tls_maximum_protocol_version: TLSv1_3\n", "start.sh": "node --tls-max-v1.3 server.js\n"}
+        for rel, t in cases.items():
+            self.assertEqual(rules(t, rel), [], rel)
     def test_tls13_on_is_clean(self):
         self.assertEqual(rules("ssl_protocols TLSv1.2 TLSv1.3;\n", "nginx.conf"), [])
         self.assertEqual(rules("SSLProtocol -all +TLSv1.2 +TLSv1.3\n", "httpd.conf"), [])

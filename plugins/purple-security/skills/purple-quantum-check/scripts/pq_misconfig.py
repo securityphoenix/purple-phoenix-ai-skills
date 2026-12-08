@@ -35,14 +35,14 @@ YAML_ITEM = re.compile(r"^(\s*)-\s+(.*)$")
 GODEBUG_OFF = re.compile(r"(?i)\bGODEBUG\b.*?\b(?:tlsmlkem|tlskyber)=0(?!\d)")
 # Max version below TLS 1.3 (one regex per supported config form).
 TLS_MAX = [
-    re.compile(r"\bMaxVersion\s*:\s*tls\.VersionTLS1[012]\b"),
+    re.compile(r"\bMaxVersion\s*:\s*tls\.VersionTLS1[012](?![\w.])"),
     re.compile(r"""\bmaxVersion\s*:\s*['"]TLSv1(?:\.[012])?['"]"""),
-    re.compile(r"\bmaximum_version\s*=\s*ssl\.TLSVersion\.TLSv1(?:_[12])?\b"),
-    re.compile(r"\bssl-max-ver\s+TLSv1(?:\.[012])?\b"),
-    re.compile(r"(?i)\btlsMaxProtocolVersion\s*:\s*TLSV1(?:_[012])?\b"),
-    re.compile(r"(?i)\btls_maximum_protocol_version\s*:\s*TLSv1(?:_[012])?\b"),
+    re.compile(r"\bmaximum_version\s*=\s*ssl\.TLSVersion\.TLSv1(?:_[12])?(?![\w.])"),
+    re.compile(r"\bssl-max-ver\s+TLSv1(?:\.[012])?(?![\w.])"),
+    re.compile(r"(?i)\btlsMaxProtocolVersion\s*:\s*TLSV1(?:_[012])?(?![\w.])"),
+    re.compile(r"(?i)\btls_maximum_protocol_version\s*:\s*TLSv1(?:_[012])?(?![\w.])"),
     re.compile(r"""\btls_1_3\s*=\s*['"]off['"]"""),
-    re.compile(r"--tls-max-v1\.[012]\b"),
+    re.compile(r"--tls-max-v1\.[012](?![\w.])"),
 ]
 # nginx and Apache protocol lists: bad when TLS 1.2 is there and TLS 1.3 is not.
 TLS_LIST = re.compile(r"(?i)^\s*(?:ssl_protocols|SSLProtocol)\s+(.+)$")

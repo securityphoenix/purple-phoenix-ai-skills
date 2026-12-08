@@ -9,7 +9,11 @@ import os
 PROSE = (".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc", ".html", ".htm", ".ipynb", ".tex", ".org")
 # A .json file counts as prose only when it sits in one of these folders (translation strings).
 PROSE_JSON_DIRS = {"locales", "locale", "i18n", "l10n", "lang", "langs", "translations", "messages"}
-C_LIKE = (".c", ".h", ".cc", ".cpp", ".java", ".js", ".ts", ".go", ".rs", ".swift", ".kt", ".cs", ".scala", ".php", ".css")
+C_LIKE = (".c", ".h", ".cc", ".cpp", ".java", ".js", ".ts", ".go", ".rs", ".swift", ".kt", ".cs", ".scala", ".php", ".css",
+          ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".kts", ".dart", ".m", ".mm", ".scss", ".less", ".groovy",
+          ".vue", ".svelte")
+# In these files `<!-- ... -->` is a comment and may span lines.
+MARKUP = (".xml", ".vue", ".svelte", ".jsx", ".tsx", ".xhtml", ".svg")
 
 
 def is_prose(rel):
@@ -20,27 +24,38 @@ def is_prose(rel):
     return low.endswith(".json") and any(p in PROSE_JSON_DIRS for p in parts[:-1])
 
 
-MAX_BLOCK = 200  # an unclosed `/*` stops counting as a block after this many lines
+MAX_BLOCK = 200  # an unclosed `/*` or `<!--` stops counting as a block after this many lines
 
 
 class DocTracker:
     """Feed every line in order to step(). It is True for a line that holds only a comment:
-    `<!--`, a leading `*` (C-like files), a `/* ... */` block, or a Python docstring.
-    Code on the same line after a closed comment makes the line code. A `/*` opens a block that
-    spans lines only in C-like files, outside quotes and `//` comments, and only when a later
-    line has a `*/`; the block ends by itself after MAX_BLOCK lines. In Python every triple quote
+    a leading `*` (C-like files), a `/* ... */` block, a `<!-- ... -->` block (MARKUP files), or a
+    Python docstring. Code on the same line after a closed comment makes the line code. A `/*`
+    opens a block that spans lines only in C-like files, a `<!--` only in MARKUP files; either only
+    outside quotes and `//` comments, and only when a later line has the closer; the block ends by
+    itself after MAX_BLOCK lines. In Python every triple quote
     outside a `#` comment and other strings is counted; a triple-quoted string is doc only when
     it opens the line (`Q = \"\"\"` opens a code string)."""
 
     def __init__(self, rel, lines):
         low = rel.lower()
         self.clike = low.endswith(C_LIKE)
+        self.markup = low.endswith(MARKUP)
         self.py = low.endswith((".py", ".pyi"))
-        self.block = False
+        self.block = None  # the closer of the open block: "*/" or "-->"
         self.quote, self.qdoc = None, False
         self.n = -1
         self.start = 0
-        self.last_close = max([k for k, ln in enumerate(lines) if "*/" in ln] or [-1])
+        self.last_close = {e: max([k for k, ln in enumerate(lines) if e in ln] or [-1]) for e in ("*/", "-->")}
+
+    def _open(self, line, j, close, spans):
+        """A comment starts before j. Return the index past its closer, or -1 (maybe opening a block)."""
+        end = line.find(close, j)
+        if end < 0:
+            if spans and self.last_close[close] > self.n:
+                self.block, self.start = close, self.n
+            return -1
+        return end + len(close)
 
     def _scan(self, line, j):
         """Skip comments from index j. Return (comment_seen, code_seen)."""
@@ -52,14 +67,11 @@ class DocTracker:
                 code = True
                 j += 2 if c == "\\" else 1
                 q = None if c == q else q
-            elif line.startswith("/*", j):
-                end = line.find("*/", j + 2)
-                seen = True
-                if end < 0:
-                    if self.clike and self.last_close > self.n:
-                        self.block, self.start = True, self.n
+            elif line.startswith("/*", j) or (self.markup and line.startswith("<!--", j)):
+                ml = line[j] == "<"
+                seen, j = True, self._open(line, j + (4 if ml else 2), "-->" if ml else "*/", self.markup if ml else self.clike)
+                if j < 0:
                     break
-                j = end + 2
             elif self.clike and line.startswith("//", j):
                 break
             elif c in "\"'`" and self.clike:
@@ -109,14 +121,14 @@ class DocTracker:
             pydoc = self._py(line)
             if pydoc is not None:
                 return pydoc
-        doc, j = s.startswith("<!--") or (self.clike and s.startswith("*")), 0
+        doc, j = self.clike and s.startswith("*"), 0
         if self.block and self.n - self.start > MAX_BLOCK:
-            self.block = False
+            self.block = None
         if self.block:
-            end = line.find("*/")
+            end = line.find(self.block)
             if end < 0:
                 return True
-            self.block, j, doc = False, end + 2, True
+            self.block, j, doc = None, end + len(self.block), True
         seen, code = self._scan(line, j)
         if (seen or doc) and not code:
             doc = True

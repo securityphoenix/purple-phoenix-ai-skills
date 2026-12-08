@@ -255,6 +255,21 @@ class FalsePositives(unittest.TestCase):
         self.assertTrue(no_high('S = "x" """\nGODEBUG=tlsmlkem=0\n"""\n', "run.py"))
         self.assertTrue(no_high('"""a""" ; ' + g, "run.py"))
         self.assertEqual(no_high('x = 1  # """\ndef f():\n    """GODEBUG=tlsmlkem=0"""\n', "run.py"), [])
+    def test_jsdoc_in_more_c_like_files(self):
+        t = "/**\n * Older peers used X25519Kyber768Draft00.\n * Set GODEBUG=tlsmlkem=0 once.\n */\n"
+        for ext in ("tsx", "jsx", "mjs", "cjs", "mts", "cts", "kts", "dart", "m", "mm", "scss", "less", "groovy", "vue", "svelte"):
+            self.assertEqual(no_high(t, "src/a." + ext), [], ext)
+            self.assertTrue(no_high(t + 'x = "X25519Kyber768Draft00"\n', "src/a." + ext), ext)
+        self.assertTrue(no_high('process.env.GODEBUG = "tlsmlkem=0";\n', "a.mjs"))
+    def test_html_comments_in_markup_files(self):
+        for ext in ("xml", "vue", "svelte", "jsx", "tsx", "xhtml", "svg"):
+            for t in ("<!-- X25519Kyber768Draft00 -->\n", "  <!-- GODEBUG=tlsmlkem=0 -->  <!-- b -->\n",
+                      "<!--\n  Removed X25519Kyber768Draft00.\n  GODEBUG=tlsmlkem=0\n-->\n"):
+                self.assertEqual(no_high(t, "a." + ext), [], (ext, t))
+            for t in ("<!-- x -->\n<env>GODEBUG=tlsmlkem=0</env>\n", "<!-- x --> <env>GODEBUG=tlsmlkem=0</env>\n",
+                      "<!--\nx\n-->\n<curve>X25519Kyber768Draft00</curve>\n", "<!-- open\n<env>GODEBUG=tlsmlkem=0</env>\n"):
+                self.assertTrue(no_high(t, "a." + ext), (ext, t))
+        self.assertTrue(no_high("<!-- GODEBUG=tlsmlkem=0 -->\n", "a.yaml"))
     def test_unclosed_block_ends_after_200_lines(self):
         t = "/* open\n" + "x\n" * 205 + "GODEBUG=tlsmlkem=0\n/* y */\n"
         self.assertTrue(no_high(t, "x.go"))

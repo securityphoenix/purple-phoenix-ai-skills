@@ -49,6 +49,13 @@ printf '{"a": "Remove X25519Kyber768Draft00 from your config"}\n' > "$T/prose/en
 printf '/**\n * Older peers used X25519Kyber768Draft00.\n */\n' > "$T/prose/tls.js"
 python3 -I $S/pq_repo_audit.py "$T/prose" >/dev/null; [ $? -eq 0 ] && ok "mdx, i18n json and JSDoc mentions exit 0" || bad "doc text gave a high finding"
 
+mkdir "$T/ff"; printf 'a\x0cb\nssl_ecdh_curve X25519MLKEM768:prime256v1;\nkey: secp256r1\n' > "$T/ff/nginx.conf"
+FF=$(python3 -I $S/pq_repo_audit.py "$T/ff" --json)
+python3 -I -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["rule"]=="PQ-P256-NAME"]; sys.exit(0 if [x["line"] for x in f]==[3] else 1)' <<<"$FF" && ok "form feed: exactly one PQ-P256-NAME, at line 3, none at line 2" || bad "form feed line split disagrees with audit (PQ-P256-NAME)"
+cp -R $S "$T/s"; rm -rf "$T/s/__pycache__"
+python3 -I "$T/s/pq_repo_audit.py" "$T/ff" >/dev/null 2>&1
+[ ! -e "$T/s/__pycache__" ] && ok "audit writes no __pycache__ next to its scripts" || bad "audit wrote __pycache__ into the scripts dir"
+
 [ -n "${SKIP_DOCKER:-}" ] && { exit $fail; }
 echo "== 2. live probe through docker =="
 docker compose up -d --build >/dev/null 2>&1 || { bad "docker compose up"; exit 1; }

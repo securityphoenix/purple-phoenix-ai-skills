@@ -76,7 +76,7 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-MLKEM-ALONE` | medium | A group list with pure `MLKEM512/768/1024` and no hybrid. Many clients offer only the hybrid. |
 | `PQ-HYBRID-NOT-FIRST` | low | A classical group comes before the first hybrid group. Put the hybrid first. |
 | `PQ-MLDSA-PUBLIC` | medium | A TLS server certificate or key names ML-DSA. Browsers do not trust ML-DSA chains on public TLS. |
-| `PQ-RUNTIME-OLD` | medium | Go below 1.24, Node below 22.20 (22) or 24, or an OpenSSL pin below 3.5. A Dockerfile that installs a TLS server on an older distro (Debian before trixie, Ubuntu before 26.04) is a lead only: `low`. |
+| `PQ-RUNTIME-OLD` | medium | Go below 1.24, Node below 22.20 (or 23, or 24 before 24.5), or an OpenSSL pin below 3.5. A Dockerfile that installs a TLS server on an older distro (Debian before trixie, Ubuntu before 26.04) is a lead only: `low`. |
 | `PQ-ORIGIN-LEG` | info | Config shows an edge-to-origin TLS hop. The edge probe does not cover it. |
 | `PQ-FALSE-CLAIM` | low | Text, a comment or a `.md` file calls a classical algorithm quantum-safe, quantum-resistant or quantum-proof. Judged per sentence. A sentence with a negation is skipped. |
 | `PQ-PROTO-CURVE` | info | secp256k1 / Brainpool / BLS12-381: ask the protocol owner. |
@@ -92,7 +92,7 @@ A text match is a lead, not proof. For every `medium` finding, read the cited `f
 The probe is an HTTP API: `GET <api>?host=<hostname>&port=443` that returns JSON with
 `grade`, `protocols`, `key_exchange`, `chain`, `legacy_ciphers`, `edge`, `actions`.
 Phoenix runs a public one behind the Quantum Readiness Check page; you can deploy your own (`testbed/pq-scan.js`
-is a Vercel function: put it at `api/pq-scan.js`, Node 24, `maxDuration` 60).
+is a Vercel function: put it at `api/pq-scan.js`, Node 24.5+, `maxDuration` 60).
 
 ```bash
 python3 scripts/pq_probe_check.py --api https://<probe-host>/api/pq-scan --host www.example.com

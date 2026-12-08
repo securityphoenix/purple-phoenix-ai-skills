@@ -7,6 +7,7 @@ Matched secret values are never printed: a private-key finding reports file:line
 """
 import argparse, json, os, re, shutil, subprocess, sys
 
+sys.dont_write_bytecode = True  # a CI gate must not write into the audited tree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pq_misconfig
 
@@ -212,7 +213,7 @@ def audit(root, exclude=()):
         out.extend(iac_default_listeners(rel, text))
         mis, owned = pq_misconfig.scan_text(rel, text)
         out.extend(mis)
-        for n, line in enumerate(text.splitlines(), 1):
+        for n, line in enumerate(pq_misconfig.split_lines(text), 1):
             if len(line) > 2000:
                 continue
             iac = iac_policy_findings(rel, n, line)

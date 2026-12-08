@@ -3,6 +3,7 @@ import os
 import sys
 import unittest
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 import pq_misconfig  # noqa: E402
 from pq_misconfig import scan_text  # noqa: E402
@@ -183,6 +184,65 @@ class Claims(unittest.TestCase):
     def test_true_claims_are_skipped(self):
         self.assertEqual(rules("Key exchange uses X25519MLKEM768, which is quantum-resistant.\n", "SECURITY.md"), [])
         self.assertEqual(rules("ML-DSA signatures are quantum-safe.\n", "SECURITY.md"), [])
+
+
+def no_high(text, rel):
+    return [f for f in scan_text(rel, text)[0] if f["severity"] in ("high", "critical", "deadline")]
+
+
+class FalsePositives(unittest.TestCase):
+    def test_kyber_prose_and_packages_are_not_high(self):
+        cases = [("README.md", "ML-KEM (formerly CRYSTALS-Kyber)\n"), ("README.md", "set `GODEBUG=tlsmlkem=0` as a last resort\n"),
+                 ("docs/n.md", "Kyber was standardised as ML-KEM.\n"), ("requirements.txt", "kyber-py==0.4\n"),
+                 ("package.json", '"crystals-kyber": "^1.0"\n'), ("Cargo.toml", 'pqc_kyber = "0.7"\n'),
+                 ("x.rs", "use pqc_kyber::*;\n"), ("x.go", 'import "github.com/cloudflare/circl/kem/kyber/kyber768"\n'),
+                 ("x.c", "/* kyber */\n"), ("CHANGELOG.md", "- Removed X25519Kyber768Draft00 support\n"),
+                 ("README.md", "Signatures: Dilithium3 (now ML-DSA-65).\n")]
+        for rel, t in cases:
+            self.assertEqual(no_high(t, rel), [], (rel, t))
+    def test_library_reference_is_one_info(self):
+        f = scan_text("x.py", "from pqcrypto.kem import kyber512\n")[0]
+        self.assertEqual([(x["rule"], x["severity"]) for x in f], [("PQ-DRAFT-NAME", "info")])
+    def test_group_list_draft_stays_high(self):
+        for t, rel in (("ecdhCurve: 'x25519_kyber768'\n", "s.js"), ("Groups = X25519Kyber768Draft00:X25519\n", "openssl.cnf"),
+                       ("ssl_ecdh_curve kyber768:X25519;\n", "nginx.conf"), ("curves SecP256r1Kyber768Draft00\n", "x.conf")):
+            f = [x for x in scan_text(rel, t)[0] if x["rule"] == "PQ-DRAFT-NAME"]
+            self.assertEqual([x["severity"] for x in f], ["high"], t)
+    def test_off_switches_skip_prose(self):
+        self.assertEqual(rules("ssl_protocols TLSv1.2;\n", "NOTES.txt"), [])
+    def test_generic_groups_key_needs_a_group_name(self):
+        for t, rel in (("Groups = admins,developers\n", "app.ini"), ("Groups = wheel\n", "sssd.conf"),
+                       ('Groups = ["admin", "ops"]\n', "c.toml"), ("Groups = 5\n", "settings.py")):
+            self.assertEqual(rules(t, rel), [], t)
+        self.assertEqual(rules("Groups = x25519,wheel\n", "a.conf"), ["PQ-GROUPS-NO-HYBRID"])
+    def test_aes_alone_is_not_a_false_claim(self):
+        self.assertEqual(rules("AES-256 is quantum-safe.\n", "SECURITY.md"), [])
+    def test_split_lines_matches_audit(self):
+        self.assertEqual(pq_misconfig.split_lines("a\x0cb\r\nc\rd"), ["a\x0cb", "c", "d"])
+        t = "\x0cssl_ecdh_curve X25519MLKEM768:prime256v1;\n"
+        self.assertEqual(scan_text("nginx.conf", t)[1], {1})
+
+
+class MoreRuntime(unittest.TestCase):
+    def test_node_23_and_24_floor(self):
+        for rel, t in (("Dockerfile", "FROM node:23-slim\n"), ("Dockerfile", "FROM node:24.1-alpine\n"), (".nvmrc", "24.4.0\n")):
+            self.assertEqual(rules(t, rel), ["PQ-RUNTIME-OLD"], t)
+        for rel, t in (("Dockerfile", "FROM node:24.5\n"), ("Dockerfile", "FROM node:24\n"), (".nvmrc", "25\n"), (".nvmrc", "24.5.0\n")):
+            self.assertEqual(rules(t, rel), [], t)
+    def test_go_debug_forms(self):
+        for rel, t in (("x.go", "//go:debug tlsmlkem=0\n"), ("x.go", "//go:debug tlskyber=0\n"), ("go.mod", "godebug tlsmlkem=0\n"),
+                       ("go.mod", "godebug (\n\tdefault=go1.21\n\ttlsmlkem=0\n)\n"),
+                       ("k8s.yaml", "- name: GODEBUG\n  value: \"tlsmlkem=0\"\n")):
+            self.assertEqual(rules(t, rel), ["PQ-MLKEM-DISABLED"], t)
+        for rel, t in (("x.go", "//go:debug tlsmlkem=1\n"), ("go.mod", "godebug (\n\ttlsmlkem=1\n)\ntlsmlkem=0\n"),
+                       ("k8s.yaml", "- name: GODEBUG\n  value: \"tlsmlkem=1\"\n")):
+            self.assertEqual(rules(t, rel), [], t)
+    def test_distro_lead_continuations_and_noise(self):
+        cont = "FROM debian:bookworm\nRUN apt-get install -y \\\n    curl \\\n    nginx\n"
+        f = scan_text("Dockerfile", cont)[0]
+        self.assertEqual([(x["rule"], x["severity"]) for x in f], [("PQ-RUNTIME-OLD", "low")])
+        for t in ("RUN pip install nginx-config\n", "RUN echo openssl\n", "RUN apt-get install -y curl && pip install openssl\n"):
+            self.assertEqual(rules("FROM debian:bookworm\n" + t, "Dockerfile"), [], t)
 
 
 class Helpers(unittest.TestCase):

@@ -38,6 +38,8 @@ python3 -I $S/pq_repo_audit.py pq-clean --fail-on low >/dev/null; [ $? -eq 0 ] &
 has "$J" '"deadline"' "P-256 CA cert is a deadline finding"
 grep -q 'EC PRIVATE KEY' <<<"$J" && bad "key material leaked into report" || ok "report never echoes key text"
 python3 -I $S/pq_repo_audit.py "$T" --exclude site >/dev/null; [ $? -eq 0 ] && ok "clean dir exits 0" || bad "clean dir not 0"
+mkdir "$T/prose"; printf 'ML-KEM (formerly CRYSTALS-Kyber) replaced Kyber.\nAs a last resort set `GODEBUG=tlsmlkem=0` for old peers.\n' > "$T/prose/README.md"
+python3 -I $S/pq_repo_audit.py "$T/prose" >/dev/null; [ $? -eq 0 ] && ok "Kyber prose and GODEBUG tip in README exit 0 (default --fail-on)" || bad "prose README gave a high finding"
 
 [ -n "${SKIP_DOCKER:-}" ] && { exit $fail; }
 echo "== 2. live probe through docker =="

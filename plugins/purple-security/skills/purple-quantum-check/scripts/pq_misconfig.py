@@ -15,6 +15,9 @@ CURVE_ALIAS = {"curvep256": "P-256", "curvep384": "P-384", "curvep521": "P-521"}
 HYBRID_PREFIX = ("X25519", "SECP256R1", "SECP384R1")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 PURE_MLKEM = re.compile(r"(?i)ml-?kem-?(?:512|768|1024)")
+# A value only counts as a group list when one token is a known group name.
+KNOWN_GROUP = re.compile(r"(?i)x25519|x448|p-?(?:256|384|521)$|secp\d|sect\d|prime\d+v1|ffdhe|brainpool|curvesm2|mlkem|ml-kem|kyber")
+PROSE = (".md", ".rst", ".txt", ".adoc")
 
 # (regex, group index of the value). Applied to one line.
 SINGLE = [
@@ -33,6 +36,11 @@ YAML_KEY = re.compile(r"^(\s*)(?:ecdhCurves|ecdh_curves|curvePreferences)\s*:\s*
 YAML_ITEM = re.compile(r"^(\s*)-\s+(.*)$")
 
 GODEBUG_OFF = re.compile(r"(?i)\bGODEBUG\b.*?\b(?:tlsmlkem|tlskyber)=0(?!\d)")
+MLKEM_OFF = re.compile(r"\btls(?:mlkem|kyber)=0(?!\d)")
+GO_DIRECTIVE = re.compile(r"^\s*//go:debug\b.*\btls(?:mlkem|kyber)=0(?!\d)")
+GODEBUG_BLOCK = re.compile(r"^\s*godebug\s*\(\s*$")
+K8S_GODEBUG = re.compile(r"""^\s*(?:-\s+)?name:\s*["']?GODEBUG["']?\s*$""")
+K8S_VALUE = re.compile(r"""^\s*value:\s*["']?[^"']*\btls(?:mlkem|kyber)=0(?!\d)""")
 # Max version below TLS 1.3 (one regex per supported config form).
 TLS_MAX = [
     re.compile(r"\bMaxVersion\s*:\s*tls\.VersionTLS1[012](?![\w.])"),
@@ -47,8 +55,9 @@ TLS_MAX = [
 # nginx and Apache protocol lists: bad when TLS 1.2 is there and TLS 1.3 is not.
 TLS_LIST = re.compile(r"(?i)^\s*(?:ssl_protocols|SSLProtocol)\s+(.+)$")
 
-# Pre-standard draft names. Checked on every line, not only group lists.
-DRAFT_NAME = re.compile(r"(?i)\b\w*kyber\w*\b|\bdilithium[235]\b")
+# Pre-standard draft names. HIGH only for a TLS group token (or a dilithium value) and in a parsed group list.
+DRAFT_NAME = re.compile(r"(?i)\b(?:x25519|x448|secp\d+r1|p-?\d{3}|prime\d+v1)_?kyber\w*|\b\w*kyber\w*draft\w*|\bdilithium[235]\b")
+KYBER_WORD = re.compile(r"(?i)\b\w*kyber\w*\b")  # a library, import or package name: info only
 # TLS server certificate directives (value = path) and ML-DSA key generation.
 CERT_PATH = [
     re.compile(r"^\s*(?:ssl_certificate|SSLCertificateFile|tls_certificate)\s+(\S+)"),
@@ -60,7 +69,9 @@ MLDSA_GEN = re.compile(r"(?i)\bopenssl\s+req\b.*-newkey\s+(?:ML-DSA|mldsa)")
 
 # Tier 3: runtimes that cannot negotiate the hybrid group. Versions are compared as integers.
 GO_MIN = 24  # Go 1.24 offers X25519MLKEM768 by default
-NODE_MIN, NODE22_MIN_MINOR = 22, 20  # Node 22.20.0 is the first 22.x with OpenSSL 3.5
+# Node: 22.20.0 is the first 22.x with OpenSSL 3.5; 23 never got it; 24.5.0 is the first 24.x with it.
+NODE_MIN, NODE22_MIN_MINOR, NODE24_MIN_MINOR = 22, 20, 5
+FIX_RT = "Go 1.24+, Node 22.20+ or 24.5+ (or 25+), OpenSSL 3.5+, Debian trixie."
 GO_MOD = re.compile(r"^\s*go\s+1\.(\d+)")
 FROM_GO = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?golang:1\.(\d+)")
 FROM_NODE = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?node:v?(\d+)(?:\.(\d+))?")
@@ -73,8 +84,9 @@ FROM_ANY = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?(?:docker\.io/library/)?(\S+
 OLD_DISTRO = {"debian": {"bullseye", "bookworm", "11", "12"},
               "ubuntu": {"focal", "jammy", "noble", "20.04", "22.04", "24.04"}}
 TAG_KEY = {"debian": re.compile(r"[a-z]+|\d+"), "ubuntu": re.compile(r"[a-z]+|\d+\.\d+")}
-TLS_PKG = re.compile(r"\b(?:nginx|haproxy|apache2|lighttpd|stunnel4|openssl)\b")
-INSTALL = re.compile(r"\b(?:apt-get|apt|yum|dnf|microdnf)\b.*\binstall\b|\bapk\b.*\badd\b")
+TLS_PKGS = {"nginx", "haproxy", "apache2", "lighttpd", "stunnel4", "openssl"}
+PKG_MANAGERS = {"apt-get": "install", "apt": "install", "yum": "install", "dnf": "install", "microdnf": "install", "apk": "add"}
+CMD_SPLIT = re.compile(r"&&|\|\||[;|]")
 
 # Edge-to-origin TLS hop.
 ORIGIN_POLICY = re.compile(r"""(?i)\borigin_?protocol_?policy["']?\s*[:=]\s*["']?https-only""")
@@ -86,10 +98,15 @@ CFN_HTTPS = re.compile(r"""^\s*["']?Protocol["']?\s*:\s*["']?HTTPS\b""")
 
 # Tier 4: "quantum-safe" said about classical crypto. Runs on comments and .md files too.
 CLAIM = re.compile(r"(?i)quantum[- ]?(?:safe|resistant|proof|secure)")
-CLASSICAL = re.compile(r"(?i)\b(?:Ed25519|Ed448|RSA|ECDSA|P-(?:256|384|521)|secp\d+r1|AES-?(?:128|256)|X25519(?!MLKEM))")
+CLASSICAL = re.compile(r"(?i)\b(?:Ed25519|Ed448|RSA|ECDSA|P-(?:256|384|521)|secp\d+r1|X25519(?!MLKEM))")
 PQ_TERM = re.compile(r"(?i)ml-?kem|ml-?dsa|slh-?dsa|\bhybrid\b")
 CLAUSE_END = re.compile(r"[.;!?]+(?:\s+|$)")  # only before white space, so P-384, TLSv1.2 stay whole
 NEGATION = re.compile(r"(?i)\b(?:not|never|no)\b|n't")
+
+
+def split_lines(text):
+    """The one way to split a file into lines. Line numbers and owned lines must agree everywhere."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
 def finding(rule, category, severity, rel, line, match, message, fix):
@@ -130,7 +147,8 @@ def parse_groups(line, rel=""):
     for rx in pats:
         m = rx.search(line)
         if m:
-            return _tokens(m.group(1))
+            toks = _tokens(m.group(1))
+            return toks if toks and any(KNOWN_GROUP.match(t) for t in toks) else None
     return None
 
 
@@ -154,7 +172,7 @@ def _go_block(lines, i):
 
 def list_blocks(text):
     """Multi-line lists: (first_line, tokens or None when unknown, covered_lines), 1-based."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines = split_lines(text)
     out, i = [], 0
     while i < len(lines):
         line = lines[i]
@@ -222,7 +240,13 @@ def _judge(rel, n, match, tokens):
         return [finding("PQ-HYBRID-NOT-FIRST", "pq-config", "low", rel, n, match,
                         "A classical group comes before the hybrid. With server preference on, the server picks the classical group.",
                         "Move X25519MLKEM768 to the front of the list.")]
-    return []  # "draft" is reported by the per-line PQ-DRAFT-NAME rule only
+    return [_draft(rel, n, match)] if kind == "draft" else []  # a Kyber group in a parsed list
+
+
+def _draft(rel, n, match):
+    return finding("PQ-DRAFT-NAME", "pq-draft", "high", rel, n, match,
+                   "Pre-standard Kyber/Dilithium draft name. Current clients no longer negotiate it (Chrome removed it in version 131).",
+                   "Use X25519MLKEM768 for key exchange; ML-DSA for signatures.")
 
 
 def _tls_off(line):
@@ -248,11 +272,13 @@ def _switches(rel, n, line):
 
 def _wrong(rel, n, line):
     out = []
-    m = None if GODEBUG_OFF.search(line) else DRAFT_NAME.search(line)  # tlskyber=0 is a Go switch
-    if m:
-        out.append(finding("PQ-DRAFT-NAME", "pq-draft", "high", rel, n, line.strip(),
-                           "Pre-standard Kyber/Dilithium draft name. Current clients no longer negotiate it (Chrome removed it in version 131).",
-                           "Use X25519MLKEM768 for key exchange; ML-DSA for signatures."))
+    if not GODEBUG_OFF.search(line):  # tlskyber=0 is a Go switch
+        if DRAFT_NAME.search(line):
+            out.append(_draft(rel, n, line.strip()))
+        elif KYBER_WORD.search(line):
+            out.append(finding("PQ-DRAFT-NAME", "pq-draft", "info", rel, n, line.strip(),
+                               "Library, import or package name with Kyber in it. Check that it is not a draft TLS group.",
+                               "If it sets a TLS group, use X25519MLKEM768. A KEM library for your own protocol is fine."))
     hit = MLDSA_GEN.search(line)
     if not hit:
         for rx in CERT_PATH:
@@ -283,11 +309,15 @@ def _runtime_msg(what, tail="It cannot negotiate X25519MLKEM768."):
 def _old(rel, n, line, what):
     return finding("PQ-RUNTIME-OLD", "pq-runtime", "medium", rel, n, line.strip(),
                    _runtime_msg(what),
-                   "Go 1.24+, Node 24 (or Node 22 with OpenSSL 3.5), OpenSSL 3.5+, Debian trixie.")
+                   FIX_RT)
 
 
 def _node_old(major, minor):
-    return major < NODE_MIN or (major == NODE_MIN and minor is not None and minor < NODE22_MIN_MINOR)
+    if major == 22:
+        return minor is not None and minor < NODE22_MIN_MINOR
+    if major == 24:
+        return minor is not None and minor < NODE24_MIN_MINOR
+    return major < NODE_MIN or major == 23
 
 
 def _runtime_line(rel, n, line):
@@ -330,12 +360,40 @@ def _distro_lead(rel, lines):
     key = TAG_KEY[name].match(tag)
     if not key or key.group(0) not in OLD_DISTRO[name]:
         return []
-    for line in lines[last + 1:]:
-        if not COMMENT.match(line) and INSTALL.search(line) and TLS_PKG.search(line):
-            return [finding("PQ-RUNTIME-OLD", "pq-runtime", "low", rel, last + 1, lines[last].strip(),
-                            _runtime_msg("Image %s installs a TLS server" % img, "The system OpenSSL in this image is older than 3.5."),
-                            "Go 1.24+, Node 24 (or Node 22 with OpenSSL 3.5), OpenSSL 3.5+, Debian trixie.")]
+    if any(_installs_tls(cmd) for cmd in _logical(lines[last + 1:])):
+        return [finding("PQ-RUNTIME-OLD", "pq-runtime", "low", rel, last + 1, lines[last].strip(),
+                        _runtime_msg("Image %s installs a TLS server" % img, "The system OpenSSL in this image is older than 3.5."),
+                        FIX_RT)]
     return []
+
+
+def _logical(lines):
+    """Join Dockerfile lines that end in a backslash. Comment lines are dropped."""
+    buf = ""
+    for line in lines:
+        if COMMENT.match(line):
+            continue
+        buf += " " + line.rstrip()
+        if buf.endswith("\\"):
+            buf = buf[:-1]
+            continue
+        yield buf
+        buf = ""
+    if buf:
+        yield buf
+
+
+def _installs_tls(cmd):
+    """True when a package manager install/add among the commands names a TLS server as a whole word."""
+    for seg in CMD_SPLIT.split(cmd):
+        toks = seg.split()
+        for i, t in enumerate(toks):
+            verb = PKG_MANAGERS.get(t)
+            if verb and verb in toks[i + 1:]:
+                args = toks[toks.index(verb, i + 1) + 1:]
+                if any(a.split("=")[0] in TLS_PKGS for a in args if not a.startswith("-")):
+                    return True
+    return False
 
 
 def _origin_leg(rel, lines):
@@ -369,10 +427,45 @@ def _is_dockerfile(base):
     return base == "Dockerfile" or base.startswith("Dockerfile.") or base.endswith(".Dockerfile")
 
 
+def _go_debug(rel, n, line, st):
+    """Go switches that are not a GODEBUG env line: //go:debug, go.mod godebug block, k8s name/value pair."""
+    hit = False
+    if GO_DIRECTIVE.match(line):
+        hit = True
+    elif os.path.basename(rel) == "go.mod":
+        if GODEBUG_BLOCK.match(line):
+            st["block"] = True
+        elif st.get("block") and line.strip().startswith(")"):
+            st["block"] = False
+        elif st.get("block") and MLKEM_OFF.search(line):
+            hit = True
+    elif st.get("k8s") and K8S_VALUE.match(line):
+        hit = True
+    st["k8s"] = bool(K8S_GODEBUG.match(line))
+    if hit:
+        return [finding("PQ-MLKEM-DISABLED", "pq-disabled", "high", rel, n, line.strip(),
+                        "Go setting turns off hybrid post-quantum key exchange.",
+                        "Remove tlsmlkem=0 / tlskyber=0. Go 1.24+ offers X25519MLKEM768 by default.")]
+    return []
+
+
+def _one_draft_per_line(found):
+    """Keep one PQ-DRAFT-NAME per line, the highest severity first."""
+    best = {}
+    for f in found:
+        if f["rule"] == "PQ-DRAFT-NAME" and (f["file"], f["line"]) not in best:
+            best[(f["file"], f["line"])] = f
+        elif f["rule"] == "PQ-DRAFT-NAME" and f["severity"] == "high":
+            best[(f["file"], f["line"])] = f
+    return [f for f in found if f["rule"] != "PQ-DRAFT-NAME" or best[(f["file"], f["line"])] is f]
+
+
 def scan_text(rel, text):
     """Return (findings, owned_line_numbers) for one file."""
     out, owned = [], set()
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines = split_lines(text)
+    prose = rel.lower().endswith(PROSE)  # prose: claim and group-list rules only
+    st = {}
     for first, toks, cov in list_blocks(text):
         owned |= cov
         out.extend(_judge(rel, first, lines[first - 1].strip(), toks))
@@ -380,20 +473,20 @@ def scan_text(rel, text):
         if len(line) > 2000:
             continue
         out.extend(_claim(rel, n, line))
+        if not prose:
+            out.extend(_go_debug(rel, n, line, st))
         if COMMENT.match(line):
             continue
-        out.extend(_switches(rel, n, line))
-        out.extend(_wrong(rel, n, line))
-        if not rel.endswith(".md"):
-            out.extend(_runtime_line(rel, n, line))
+        if not prose:
+            out.extend(_switches(rel, n, line) + _wrong(rel, n, line) + _runtime_line(rel, n, line))
         if n in owned:
             continue
         toks = parse_groups(line, rel)
         if toks:
             owned.add(n)
             out.extend(_judge(rel, n, line.strip(), toks))
-    if not rel.endswith(".md"):
+    if not prose:
         if _is_dockerfile(os.path.basename(rel)):
             out.extend(_distro_lead(rel, lines))
         out.extend(_origin_leg(rel, lines))
-    return out, owned
+    return _one_draft_per_line(out), owned

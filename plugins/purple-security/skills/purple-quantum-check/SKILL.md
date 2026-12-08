@@ -50,6 +50,8 @@ Where it looks, in the order crypto hides from a dependency scan:
 4. Committed certificates: parsed with the `openssl` CLI when present → P-256 **CA** = `deadline`
 5. Committed private keys → `critical` (the value is never printed)
 6. Application code constants (curve names, `modulusLength`, `ssh-keygen -t`)
+7. Post-quantum set the wrong way: group lists, `GODEBUG`, TLS max version, draft names, runtime versions,
+   edge-to-origin hops, false claims
 
 | Rule | Severity | Means |
 |---|---|---|
@@ -67,6 +69,16 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-RSA-2048` | low | Fine today. Use RSA-3072 for new roots. Do not panic-rotate. |
 | `PQ-ED25519`, `PQ-X25519-ALONE`, `PQ-SSH-KEY` | low | Classical. No new long-lived dependencies; offer the hybrid. |
 | `PQ-NO-HYBRID` | low | TLS config present, no `X25519MLKEM768` anywhere. |
+| `PQ-GROUPS-NO-HYBRID` | medium | An explicit group or curve list has no hybrid entry. The server cannot negotiate post-quantum. |
+| `PQ-MLKEM-DISABLED` | high | `GODEBUG` has `tlsmlkem=0` or `tlskyber=0`. Go turns its default hybrid off. |
+| `PQ-TLS13-OFF` | medium | Maximum TLS version is below 1.3, or the protocol list has no TLS 1.3. Hybrid key exchange needs TLS 1.3. |
+| `PQ-DRAFT-NAME` | high | A Kyber or Dilithium draft name, on any line. Chrome 131 removed `X25519Kyber768Draft00`. Use `X25519MLKEM768`. |
+| `PQ-MLKEM-ALONE` | medium | A group list with pure `MLKEM512/768/1024` and no hybrid. Many clients offer only the hybrid. |
+| `PQ-HYBRID-NOT-FIRST` | low | A classical group comes before the first hybrid group. Put the hybrid first. |
+| `PQ-MLDSA-PUBLIC` | medium | A TLS server certificate or key names ML-DSA. Browsers do not trust ML-DSA chains on public TLS. |
+| `PQ-RUNTIME-OLD` | medium | Go below 1.24, Node below 22.20 (22) or 24, or an OpenSSL pin below 3.5. A Dockerfile that installs a TLS server on an older distro (Debian before trixie, Ubuntu before 26.04) is a lead only: `low`. |
+| `PQ-ORIGIN-LEG` | info | Config shows an edge-to-origin TLS hop. The edge probe does not cover it. |
+| `PQ-FALSE-CLAIM` | low | Text, a comment or a `.md` file calls a classical algorithm quantum-safe, quantum-resistant or quantum-proof. Judged per sentence. A sentence with a negation is skipped. |
 | `PQ-PROTO-CURVE` | info | secp256k1 / Brainpool / BLS12-381: ask the protocol owner. |
 | `PQ-EDGE-MANAGED` | info | A host or CDN terminates TLS. The repo cannot prove the edge. |
 
@@ -104,6 +116,9 @@ The script first proves the API is usable, then reads the scan. Exit `0` = clean
 Gates the script reports from a successful scan: `p256_ca` (deadline), `no_hybrid_pq`, `tls_1_0_1_1`, `static_rsa`,
 plus the CDN in front (`edge`). With a CDN, the scan sees the **client-to-edge** leg only. Say so, and tell the user
 to check the edge-to-origin leg separately.
+
+If the repo audit gave `PQ-GROUPS-NO-HYBRID` or `PQ-TLS13-OFF`, the live probe will show `no_hybrid_pq`.
+Fix the config first. Then probe again.
 
 Only scan hosts the user owns or is authorised to test. The probe makes ordinary TLS handshakes, nothing more.
 
@@ -143,6 +158,9 @@ For leaked keys, hand over to `purple-scan` (`scan_secret`) for full secret cove
 - `probe`: the probe API on `http://localhost:8080/api/pq-scan`.
 - `sample-site/`: a small repo with ES256, RSA-2048, Ed25519, TLS 1.0 nginx, a `vercel.json`, and weak AWS
   Terraform and CloudFormation in `infra/` (old ELB policy, a listener with no policy, API Gateway `TLS_1_0`, ACM P-256).
+- `misconfig/`: weak post-quantum settings, one per rule (group lists, `GODEBUG`, TLS max version, draft names,
+  ML-DSA certificate, old runtimes, false claims). Each rule must fire.
+- `pq-clean/`: correct post-quantum settings. It must give no finding.
 - `iac-clean/`: Terraform and CloudFormation with hybrid post-quantum AWS policies. It must pass `--fail-on low`.
 
 ```bash

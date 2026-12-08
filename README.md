@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/securityphoenix/purple-phoenix-ai-skills/actions/workflows/validate.yml"><img src="https://github.com/securityphoenix/purple-phoenix-ai-skills/actions/workflows/validate.yml/badge.svg" alt="Validate"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-1.2.1-8B5CF6" alt="Changelog"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-1.3.0-8B5CF6" alt="Changelog"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8B5CF6" alt="MIT licensed"></a>
 </p>
 

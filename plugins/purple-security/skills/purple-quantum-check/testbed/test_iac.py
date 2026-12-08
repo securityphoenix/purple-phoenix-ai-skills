@@ -97,6 +97,19 @@ class Listeners(unittest.TestCase):
             f = pq_repo_audit.iac_default_listeners("stack.yaml", text)
             self.assertEqual([(x["rule"], x["severity"]) for x in f], [("PQ-IAC-DEFAULT-POLICY", "high")], name)
 
+    def test_cfn_block_props_flow_redirect_action(self):
+        hdr = "Resources:\n  L:\n    Type: AWS::ElasticLoadBalancingV2::Listener\n    Properties:\n"
+        redir = "      DefaultActions: [{Type: redirect, RedirectConfig: {Protocol: HTTPS, Port: 443, StatusCode: HTTP_301}}]\n"
+        self.assertEqual(rules("stack.yaml", hdr + "      Port: 80\n      Protocol: HTTP\n" + redir), [])
+        self.assertEqual(rules("stack.yaml", hdr + "      Port: 80\n" + redir), [])
+        flow = "Resources:\n  L: {Type: AWS::ElasticLoadBalancingV2::Listener, Properties: {Port: 80, Protocol: HTTP, DefaultActions: [{Type: redirect, RedirectConfig: {Protocol: HTTPS}}]}}\n"
+        self.assertEqual(rules("stack.yaml", flow), [])
+        # a real HTTPS listener with the same flow-style actions still fires
+        real = hdr + "      Port: 443\n      Protocol: HTTPS\n      DefaultActions: [{Type: forward, TargetGroupArn: x}]\n"
+        for text in (real, hdr + "      DefaultActions: [{Type: forward}]\n      Protocol: 'TLS'\n      Port: 443\n"):
+            f = pq_repo_audit.iac_default_listeners("stack.yaml", text)
+            self.assertEqual([(x["rule"], x["severity"]) for x in f], [("PQ-IAC-DEFAULT-POLICY", "high")])
+
     def test_cfn_flow_with_policy_is_clean(self):
         text = ("Resources:\n  L:\n    Type: AWS::ElasticLoadBalancingV2::Listener\n"
                 "    Properties: {Protocol: HTTPS, Port: 443, SslPolicy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09}\n")

@@ -174,7 +174,9 @@ def iac_default_listeners(rel, text):
                         child = _indent(lines[j]) if child is None else child
                         if _indent(lines[j]) == child:
                             top += lines[j] + "\n"
-                if re.search(r"(?:^|[\s{,])Protocol:\s*['\"]?(?:HTTPS|TLS)\b", top, re.M) and "SslPolicy" not in block:
+                top = re.sub(r"RedirectConfig:\s*\{[^{}]*\}", "", top)  # a flow-style redirect action is not the listener's protocol
+                lead = r"^\s*" if props is not None else r"(?:^|[\s{,])"  # block Properties: Protocol must be its own child key
+                if re.search(lead + r"Protocol:\s*['\"]?(?:HTTPS|TLS)\b", top, re.M) and "SslPolicy" not in block:
                     hits.append(hdr + 1)
     for n in hits:
         out.append(_f("PQ-IAC-DEFAULT-POLICY", "tls-legacy", "high", rel, n, "HTTPS/TLS listener without SslPolicy",

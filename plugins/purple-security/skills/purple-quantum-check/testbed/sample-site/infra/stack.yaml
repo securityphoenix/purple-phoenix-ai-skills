@@ -1,0 +1,12 @@
+# Deliberately weak CloudFormation for the purple-quantum-check test bed.
+Resources:
+  ApiDomain:
+    Type: AWS::ApiGateway::DomainName
+    Properties:
+      DomainName: api.example.com
+      SecurityPolicy: TLS_1_0
+  NlbListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      Protocol: TLS
+      Port: 443

@@ -20,6 +20,14 @@ J=$(python3 -I $S/pq_repo_audit.py "$T/site" --json); rc=$?
 for r in PQ-KEY-LEAK PQ-P256-CERT PQ-P256-NAME PQ-ES256 PQ-ED25519 PQ-RSA-2048 PQ-TLS-OLD PQ-LEGACY-CIPHER PQ-NO-HYBRID PQ-EDGE-MANAGED; do
   has "$J" "\"$r\"" "rule $r fires"
 done
+for r in PQ-IAC-DEFAULT-POLICY PQ-IAC-NO-PQ PQ-ACM-P256; do
+  has "$J" "\"$r\"" "rule $r fires"
+done
+has "$J" '"ELBSecurityPolicy-2016-08"' "old ELB policy flagged in Terraform"
+has "$J" '"infra/stack.yaml"' "CloudFormation template audited"
+C=$(python3 -I $S/pq_repo_audit.py iac-clean --json --fail-on low); rc=$?
+[ $rc -eq 0 ] && ok "clean Terraform + CloudFormation pass --fail-on low" || bad "clean IaC exit was $rc"
+[ "$(grep -c '"PQ-IAC-PQ-POLICY"' <<<"$C")" -eq 5 ] && ok "all 5 hybrid PQ policies confirmed" || bad "PQ policy confirmations"
 has "$J" '"deadline"' "P-256 CA cert is a deadline finding"
 grep -q 'EC PRIVATE KEY' <<<"$J" && bad "key material leaked into report" || ok "report never echoes key text"
 python3 -I $S/pq_repo_audit.py "$T" --exclude site >/dev/null; [ $? -eq 0 ] && ok "clean dir exits 0" || bad "clean dir not 0"
@@ -40,4 +48,6 @@ python3 -I $S/pq_probe_check.py --api http://localhost:8080/nope --host vuln.exa
 python3 -I $S/pq_probe_check.py --api http://localhost:1/api/pq-scan --host vuln.example.com | grep -q 'unreachable' && ok "closed port diagnosed" || bad "closed port"
 python3 -I $S/pq_probe_check.py --api http://localhost:8080/healthz --host vuln.example.com | grep -q 'not-json' && ok "non-JSON diagnosed" || bad "non-json"
 python3 -I $S/pq_probe_check.py --api $A --host not_a_host | grep -q 'bad-request' && ok "bad host rejected" || bad "bad host"
+python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin http://localhost:8080 | grep -q 'same-origin, ok' && ok "same-origin page not flagged for CORS" || bad "same-origin CORS"
+python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin https://other.example | grep -q 'BLOCKED' && ok "cross-origin page without CORS flagged" || bad "cross-origin CORS"
 exit $fail

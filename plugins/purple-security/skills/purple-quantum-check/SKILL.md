@@ -41,6 +41,10 @@ Exit code `1` when a finding is at or above `--fail-on` (default `high`). Skip f
 Where it looks, in the order crypto hides from a dependency scan:
 
 1. TLS termination config (nginx, Caddy, HAProxy, Traefik, Terraform `min_tls_version`)
+   and AWS TLS security policies in Terraform and CloudFormation (YAML or JSON): ELB `ssl_policy` / `SslPolicy`,
+   CloudFront `minimum_protocol_version` / `MinimumProtocolVersion`, API Gateway `security_policy` / `SecurityPolicy`,
+   ACM `key_algorithm` / `KeyAlgorithm`. An HTTPS or TLS listener with no policy is flagged, because AWS then
+   applies `ELBSecurityPolicy-2016-08` (TLS 1.0, no post-quantum)
 2. Hosting/CDN files (`vercel.json`, `netlify.toml`, `wrangler.toml`, `.htaccess`) → flags `PQ-EDGE-MANAGED`: run Step 2
 3. Service auth: `ES256` JWTs, key generation sizes
 4. Committed certificates: parsed with the `openssl` CLI when present → P-256 **CA** = `deadline`
@@ -51,7 +55,11 @@ Where it looks, in the order crypto hides from a dependency scan:
 |---|---|---|
 | `PQ-KEY-LEAK` | critical | Private key in the repo. Incident. Rotate first. |
 | `PQ-P256-CERT` | deadline / high | Committed cert with a P-256 key. CA → deadline 15 March 2027; leaf → next renewal. |
-| `PQ-TLS-OLD` | high | TLS 1.0/1.1 or SSL enabled. |
+| `PQ-TLS-OLD` | high | TLS 1.0/1.1 or SSL enabled, including AWS policies such as `ELBSecurityPolicy-2016-08`, CloudFront `TLSv1_2016`, API Gateway `TLS_1_0`. |
+| `PQ-IAC-DEFAULT-POLICY` | high | AWS HTTPS/TLS listener with no `ssl_policy` / `SslPolicy`: AWS applies `ELBSecurityPolicy-2016-08`. |
+| `PQ-ACM-P256` | medium | ACM certificate requested with `EC_prime256v1`. Move at next renewal. |
+| `PQ-IAC-NO-PQ` | low | Modern AWS policy without hybrid post-quantum. Use `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`, CloudFront `TLSv1.2_2021`, API Gateway `SecurityPolicy_*_PQ_*`. |
+| `PQ-IAC-PQ-POLICY` | info | Confirmation: the AWS policy offers hybrid post-quantum. Still prove it with Step 2. |
 | `PQ-LEGACY-CIPHER` | high | Static RSA (`kRSA`, `AES128-SHA`), 3DES, RC4. |
 | `PQ-RSA-1024` | high | Too small. |
 | `PQ-P256-NAME` | medium | P-256 named in code/config. Decide: CA, leaf, ECDH or JWT. |
@@ -133,11 +141,17 @@ For leaked keys, hand over to `purple-scan` (`scan_secret`) for full secret cove
 
 - `vulnsite`: a TLS server with a P-384 root → P-256 intermediate → RSA-2048 leaf, TLS 1.0, static RSA and CBC-SHA1 on. Keys are generated inside the container at start.
 - `probe`: the probe API on `http://localhost:8080/api/pq-scan`.
-- `sample-site/`: a small repo with ES256, RSA-2048, Ed25519, TLS 1.0 nginx and a `vercel.json`.
+- `sample-site/`: a small repo with ES256, RSA-2048, Ed25519, TLS 1.0 nginx, a `vercel.json`, and weak AWS
+  Terraform and CloudFormation in `infra/` (old ELB policy, a listener with no policy, API Gateway `TLS_1_0`, ACM P-256).
+- `iac-clean/`: Terraform and CloudFormation with hybrid post-quantum AWS policies. It must pass `--fail-on low`.
 
 ```bash
 cd testbed && ./run-tests.sh            # static audit + live probe + connectivity failure cases
 SKIP_DOCKER=1 ./run-tests.sh            # static audit only
 ```
+
+Client, CDN and runtime compatibility (which clients send `X25519MLKEM768`, who the P-256 CA rule
+affects, what the scripts need): see `COMPATIBILITY.md`. When a user asks "will turning on the hybrid
+break my clients?", answer from that file and tell them to test their own proxies.
 
 Video walkthrough: <https://youtu.be/CLo-jAIlRoU>

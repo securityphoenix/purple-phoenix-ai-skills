@@ -20,7 +20,7 @@ first. It needs Python 3 and nothing else: no account, no API key, no Phoenix te
 
 | Mode | Script | Finds |
 |---|---|---|
-| **Repo audit** | `scripts/pq_repo_audit.py` | P-256 CA and leaf certificates in the repo, ES256 JWTs, ECDH P-256 (`secp256r1`, `prime256v1`), standalone X25519, Ed25519 and Ed448, RSA-2048 and RSA-1024, TLS 1.0 and 1.1, static-RSA, 3DES and RC4 cipher suites, committed private keys, TLS config with no hybrid post-quantum group, hosting files that move TLS to a CDN, and AWS TLS security policies in Terraform and CloudFormation (ELB listeners, including listeners with no policy, CloudFront, API Gateway, ACM key type), and settings that switch post-quantum off or set it wrongly (group lists, Go switches, TLS 1.3 off, Kyber drafts, pure ML-KEM, old runtimes, false claims). In prose files such as `.md`, the misconfiguration checks run only on group lists and false claims |
+| **Repo audit** | `scripts/pq_repo_audit.py` | P-256 CA and leaf certificates in the repo, ES256 JWTs, ECDH P-256 (`secp256r1`, `prime256v1`), standalone X25519, Ed25519 and Ed448, RSA-2048 and RSA-1024, TLS 1.0 and 1.1, static-RSA, 3DES and RC4 cipher suites, committed private keys, TLS config with no hybrid post-quantum group, hosting files that move TLS to a CDN, and AWS TLS security policies in Terraform, Terraform JSON and CloudFormation (ELB listeners, including listeners with no policy, CloudFront, API Gateway, ACM key type; comments are ignored), and settings that switch post-quantum off or set it wrongly (group lists, Go switches, TLS 1.3 off, Kyber drafts, pure ML-KEM, old runtimes, false claims). In prose files such as `.md`, the misconfiguration checks run only on group lists and false claims, and the AWS policy checks do not run |
 | **Live probe** | `scripts/pq_probe_check.py` | The certificate chain the site really serves (the P-256 CA check), the negotiated key-exchange group, TLS versions, legacy cipher suites, and the CDN in front |
 
 Why two modes: a repo shows what you meant to configure. A live handshake shows what clients
@@ -52,8 +52,12 @@ The probe check first proves the probe API answers. When it does not, it names t
 | `timeout` / `server-error` | The scan ran past the host's function limit (it needs up to 60 seconds) |
 | `rate-limited` | Too many scans in one minute |
 
-Exit codes: repo audit `1` = a finding at or above `--fail-on`. Probe check `0` = clean,
-`2` = API not usable, `3` = the site failed a gate.
+Exit codes: repo audit `1` = a finding at or above `--fail-on`. Probe check `0` = every gate
+known and passing, `2` = API not usable (this includes a bad port in `--api` or `--origin`),
+`3` = the site failed a gate, `4` = no gate failed but at least one is unknown (inconclusive).
+Exit `4` is not a pass: for example, the probe API runs on a Node runtime with no ML-KEM, so
+`gates.no_hybrid_pq` is `null` and `--json` shows `"inconclusive": true`. In CI, add
+`|| [ $? -eq 4 ]` only if you accept that.
 
 ## What to rotate first
 
@@ -104,8 +108,11 @@ cd testbed && ./run-tests.sh          # repo audit + live probe + connectivity f
 SKIP_DOCKER=1 ./run-tests.sh          # repo audit only
 ```
 
-`testbed/pq-scan.js` is the probe API itself: a Node 24 serverless function. Deploy it as
-`api/pq-scan.js` on Vercel (`maxDuration` 60) to run your own probe.
+`testbed/pq-scan.js` is the probe API itself: a Node serverless function (22.20 or later in
+Node 22, 24.5 or later in Node 24, or Node 25 or later). Deploy it as `api/pq-scan.js` on
+Vercel (`maxDuration` 60) to run your own probe. It sends no `Access-Control-Allow-Origin`
+header, so a page on another origin needs the header added for its origin, or the API must run
+on the page origin.
 
 ## FAQ
 

@@ -10,33 +10,7 @@ import os
 import re
 
 from pq_misconfig_doc import DocTracker, is_prose
-
-COMMENT = re.compile(r"^\s*(?:#|//|;)")
-SPLIT = re.compile(r"""[:,\s'"\[\]{}]+""")
-CURVE_ALIAS = {"curvep256": "P-256", "curvep384": "P-384", "curvep521": "P-521"}
-HYBRID_PREFIX = ("X25519", "SECP256R1", "SECP384R1")
-NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-PURE_MLKEM = re.compile(r"(?i)ml-?kem-?(?:512|768|1024)")
-# A value only counts as a group list when one token is a known group name.
-KNOWN_GROUP = re.compile(r"(?i)x25519|x448|p-?(?:256|384|521)$|secp\d|sect\d|prime\d+v1|ffdhe|brainpool|curvesm2|mlkem|ml-kem|kyber")
-
-# (regex, group index of the value). Applied to one line.
-SINGLE = [
-    re.compile(r"^\s*ssl_ecdh_curve\s+([^;]+);"),
-    re.compile(r"^\s*(?:Groups|Curves|DefaultGroups)\s*=\s*(.+)$"),
-    re.compile(r"""\becdhCurve\s*:\s*['"]([^'"]*)['"]"""),
-    re.compile(r"""\bset_ecdh_curve\(\s*['"]([^'"]*)['"]"""),
-    re.compile(r"^\s*jdk\.tls\.namedGroups\s*=\s*(.+)$"),
-    re.compile(r"""(?:^|[\s"'=>])-Djdk\.tls\.namedGroups=["']?([^\s"'<]+)"""),
-    re.compile(r"""\bSystem\.setProperty\(\s*["']jdk\.tls\.namedGroups["']\s*,\s*["']([^"']*)["']"""),
-    re.compile(r"^\s*ssl-default-(?:bind|server)-curves\s+(\S+)"),
-    re.compile(r"^\s*bind\s.*\bcurves\s+(\S+)"),
-    re.compile(r"""\b(?:ecdh_curves|ecdhCurves|curvePreferences)\b["']?\s*[:=]?\s*\[([^\]]*)\]"""),
-]
-CADDY = re.compile(r"^\s*curves\s+(.+)$")
-GO_BLOCK = re.compile(r"\bCurvePreferences\s*[:=]+\s*\[\]\s*tls\.CurveID\s*\{")
-YAML_KEY = re.compile(r"^(\s*)(?:ecdhCurves|ecdh_curves|curvePreferences)\s*:\s*(?:#.*)?$")
-YAML_ITEM = re.compile(r"^(\s*)-\s+(.*)$")
+from pq_misconfig_lists import COMMENT, classify, list_blocks, parse_groups, split_lines, _tls_off  # noqa: F401 (re-exported)
 
 GODEBUG_OFF = re.compile(r"(?i)\bGODEBUG\b.*?\b(?:tlsmlkem|tlskyber)=0(?!\d)")
 MLKEM_OFF = re.compile(r"\btls(?:mlkem|kyber)=0(?!\d)")
@@ -44,20 +18,6 @@ GO_DIRECTIVE = re.compile(r"^\s*//go:debug\b.*\btls(?:mlkem|kyber)=0(?!\d)")
 GODEBUG_BLOCK = re.compile(r"^\s*godebug\s*\(\s*$")
 K8S_GODEBUG = re.compile(r"""^\s*(?:-\s+)?name:\s*["']?GODEBUG["']?\s*$""")
 K8S_VALUE = re.compile(r"""^\s*value:\s*["']?[^"']*\btls(?:mlkem|kyber)=0(?!\d)""")
-# Max version below TLS 1.3 (one regex per supported config form).
-TLS_MAX = [
-    re.compile(r"\bMaxVersion\s*:\s*tls\.VersionTLS1[012](?![\w.])"),
-    re.compile(r"""\bmaxVersion\s*:\s*['"]TLSv1(?:\.[012])?['"]"""),
-    re.compile(r"\bmaximum_version\s*=\s*ssl\.TLSVersion\.TLSv1(?:_[12])?(?![\w.])"),
-    re.compile(r"\bssl-max-ver\s+TLSv1(?:\.[012])?(?![\w.])"),
-    re.compile(r"(?i)\btlsMaxProtocolVersion\s*:\s*TLSV1(?:_[012])?(?![\w.])"),
-    re.compile(r"(?i)\btls_maximum_protocol_version\s*:\s*TLSv1(?:_[012])?(?![\w.])"),
-    re.compile(r"""\btls_1_3\s*=\s*['"]off['"]"""),
-    re.compile(r"--tls-max-v1\.[012](?![\w.])"),
-]
-# nginx and Apache protocol lists: bad when TLS 1.2 is there and TLS 1.3 is not.
-TLS_LIST = re.compile(r"(?i)^\s*(?:ssl_protocols|SSLProtocol)\s+(.+)$")
-
 # Pre-standard draft names. HIGH only for a TLS group token (or a dilithium value) and in a parsed group list.
 DRAFT_NAME = re.compile(r"(?i)\b(?:x25519|x448|secp\d+r1|p-?\d{3}|prime\d+v1)_?kyber\w*|\b\w*kyber\w*draft\w*|\bdilithium[235]\b")
 KYBER_WORD = re.compile(r"(?i)\b\w*kyber\w*\b")  # a library, import or package name: info only
@@ -86,6 +46,7 @@ FROM_ANY = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?(?:docker\.io/library/)?(\S+
 # Distro images whose system OpenSSL is older than 3.5 (names and versions as integers or codenames).
 OLD_DISTRO = {"debian": {"bullseye", "bookworm", "11", "12"},
               "ubuntu": {"focal", "jammy", "noble", "20.04", "22.04", "24.04"}}
+OLD_CODENAMES = {v for vs in OLD_DISTRO.values() for v in vs if v.isalpha()}
 TAG_KEY = {"debian": re.compile(r"[a-z]+|\d+"), "ubuntu": re.compile(r"[a-z]+|\d+\.\d+")}
 TLS_PKGS = {"nginx", "haproxy", "apache2", "lighttpd", "stunnel4", "openssl"}
 PKG_MANAGERS = {"apt-get": "install", "apt": "install", "yum": "install", "dnf": "install", "microdnf": "install", "apk": "add"}
@@ -107,122 +68,9 @@ CLAUSE_END = re.compile(r"[.;!?]+(?:\s+|$)")  # only before white space, so P-38
 NEGATION = re.compile(r"(?i)\b(?:not|never|no)\b|n't")
 
 
-def split_lines(text):
-    """The one way to split a file into lines. Line numbers and owned lines must agree everywhere."""
-    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-
-
 def finding(rule, category, severity, rel, line, match, message, fix):
     return {"rule": rule, "severity": severity, "category": category, "file": rel,
             "line": line, "match": match[:160], "message": message, "fix": fix}
-
-
-def _tokens(raw):
-    """Split a group-list value into names. Return None when the value is unknown."""
-    low = raw.strip().lower()
-    if low in ("auto", "default") or "$" in raw or "{{" in raw or "%{" in raw:
-        return None
-    out = []
-    for t in SPLIT.split(raw):
-        if not t:
-            continue
-        if t.lower().startswith("tls."):
-            t = t[4:]
-        if t.startswith("-"):  # OpenSSL: removed from the list
-            continue
-        t = t.lstrip("*?+")  # OpenSSL: key-share and tuple markers
-        if not t:
-            continue
-        if not NAME.fullmatch(t):  # a call, a variable spread or other code: not a literal list
-            return None
-        out.append(CURVE_ALIAS.get(t.lower(), t))
-    return out or None
-
-
-def parse_groups(line, rel=""):
-    """Tokens of a single-line group directive, or None if the line is not one or its value is unknown."""
-    line = line.rstrip("\r\n")
-    if COMMENT.match(line):
-        return None
-    pats = list(SINGLE)
-    if os.path.basename(rel) == "Caddyfile":
-        pats.append(CADDY)
-    for rx in pats:
-        m = rx.search(line)
-        if m:
-            toks = _tokens(m.group(1))
-            return toks if toks and any(KNOWN_GROUP.match(t) for t in toks) else None
-    return None
-
-
-def _go_block(lines, i):
-    """Collect the tokens of a Go CurvePreferences literal that starts on line index i."""
-    m = GO_BLOCK.search(lines[i])
-    depth, parts, j, text = 1, [], i, lines[i][m.end():]
-    while True:
-        buf = text.split("//")[0]
-        for k, ch in enumerate(buf):
-            depth += (ch == "{") - (ch == "}")
-            if depth == 0:
-                parts.append(buf[:k])
-                return j, " ".join(parts)
-        parts.append(buf)
-        j += 1
-        if j >= len(lines):
-            return j - 1, " ".join(parts)  # unclosed: stop at end of file
-        text = lines[j]
-
-
-def list_blocks(text):
-    """Multi-line lists: (first_line, tokens or None when unknown, covered_lines), 1-based."""
-    lines = split_lines(text)
-    out, i = [], 0
-    while i < len(lines):
-        line = lines[i]
-        if len(line) > 2000 or COMMENT.match(line):
-            i += 1
-            continue
-        end, raw = None, None
-        if GO_BLOCK.search(line):
-            end, raw = _go_block(lines, i)
-        else:
-            m = YAML_KEY.match(line)
-            if m:
-                base, items, j = len(m.group(1)), [], i + 1
-                while j < len(lines):
-                    nxt = lines[j]
-                    if not nxt.strip() or COMMENT.match(nxt):
-                        j += 1
-                        continue
-                    it = YAML_ITEM.match(nxt)
-                    if not it or len(it.group(1)) <= base:
-                        break
-                    items.append(it.group(2).split(" #")[0])
-                    end, j = j, j + 1
-                raw = " ".join(items) if items else None
-        if raw is not None and end is not None:
-            toks = _tokens(raw)
-            if toks is not None or raw.strip():  # unknown lists are still owned
-                out.append((i + 1, toks, set(range(i + 1, end + 2))))
-            i = end + 1
-        else:
-            i += 1
-    return out
-
-
-def classify(tokens):
-    """hybrid-first, hybrid-later, pure-mlkem, draft or classical."""
-    up = [t.upper() for t in tokens]
-    if any("KYBER" in t for t in up):
-        return "draft"
-    hyb = [("MLKEM" in t and t.startswith(HYBRID_PREFIX)) for t in up]
-    if hyb and hyb[0]:
-        return "hybrid-first"
-    if any(hyb):
-        return "hybrid-later"
-    if any(PURE_MLKEM.fullmatch(t) for t in tokens):
-        return "pure-mlkem"
-    return "classical"
 
 
 def _judge(rel, n, match, tokens):
@@ -250,14 +98,6 @@ def _draft(rel, n, match):
     return finding("PQ-DRAFT-NAME", "pq-draft", "high", rel, n, match,
                    "Pre-standard Kyber/Dilithium draft name. Current clients no longer negotiate it (Chrome removed it in version 131).",
                    "Use X25519MLKEM768 for key exchange; ML-DSA for signatures.")
-
-
-def _tls_off(line):
-    m = TLS_LIST.match(line)
-    if m:
-        v = m.group(1)
-        return "TLSv1.2" in v and "TLSv1.3" not in v and "$" not in v
-    return any(rx.search(line) for rx in TLS_MAX)
 
 
 def _switches(rel, n, line):
@@ -357,12 +197,13 @@ def _distro_lead(rel, lines):
         return []
     img = FROM_ANY.match(lines[last]).group(1).lower()
     name, _, tag = img.partition(":")
-    if name not in OLD_DISTRO:
-        return []
-    tag = tag.replace("-slim", "")
-    key = TAG_KEY[name].match(tag)
-    if not key or key.group(0) not in OLD_DISTRO[name]:
-        return []
+    if name not in OLD_DISTRO:  # e.g. node:24-bookworm: apt packages link the base distro's OpenSSL
+        if not OLD_CODENAMES & set(tag.split("-")):
+            return []
+    else:
+        key = TAG_KEY[name].match(tag.replace("-slim", ""))
+        if not key or key.group(0) not in OLD_DISTRO[name]:
+            return []
     if any(_installs_tls(cmd) for cmd in _logical(lines[last + 1:])):
         return [finding("PQ-RUNTIME-OLD", "pq-runtime", "low", rel, last + 1, lines[last].strip(),
                         _runtime_msg("Image %s installs a TLS server" % img, "The system OpenSSL in this image is older than 3.5."),
@@ -440,7 +281,7 @@ def _go_debug(rel, n, line, st):
             st["block"] = True
         elif st.get("block") and line.strip().startswith(")"):
             st["block"] = False
-        elif st.get("block") and MLKEM_OFF.search(line):
+        elif st.get("block") and MLKEM_OFF.search(line.split("//")[0]):  # not in a `//` comment
             hit = True
     elif st.get("k8s") and K8S_VALUE.match(line):
         hit = True
@@ -473,10 +314,10 @@ def scan_text(rel, text):
         owned |= cov
         out.extend(_judge(rel, first, lines[first - 1].strip(), toks))
     for n, line in enumerate(lines, 1):
+        is_doc = docs.step(line)  # also on long lines, so a comment they close or open is tracked
         if len(line) > 2000:
             continue
         out.extend(_claim(rel, n, line))
-        is_doc = docs.step(line)
         if not prose:
             out.extend(_go_debug(rel, n, line, st))
         if COMMENT.match(line):

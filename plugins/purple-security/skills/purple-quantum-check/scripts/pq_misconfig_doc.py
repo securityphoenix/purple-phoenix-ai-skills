@@ -27,6 +27,7 @@ def is_prose(rel):
     return low.endswith(".json") and any(p in PROSE_JSON_DIRS for p in parts[:-1])
 
 
+PY_PREFIX = "rRbBuUfF"
 MAX_BLOCK = 200  # an unclosed `/*` or `<!--` stops counting as a block after this many lines
 
 
@@ -102,12 +103,19 @@ class DocTracker:
             c = line[j]
             if c == "#":
                 break
+            if c in PY_PREFIX and (j == 0 or not (line[j - 1].isalnum() or line[j - 1] == "_")):
+                k = j
+                while k < len(line) and k - j < 2 and line[k] in PY_PREFIX:
+                    k += 1
+                if k < len(line) and line[k] in "\"'":  # a string prefix (r, b, f, u, rb ...): not code by itself
+                    j = k
+                    continue
             if c not in "\"'":
                 code, j = code or not c.isspace(), j + 1
                 continue
             q = c * 3 if line.startswith(c * 3, j) else c
             k = j
-            while k > 0 and line[k - 1] in "rRbBuUfF":
+            while k > 0 and line[k - 1] in PY_PREFIX:
                 k -= 1
             first = res is None and len(q) == 3 and not line[:k].strip()
             res, code = (True, code) if first else (res, True)

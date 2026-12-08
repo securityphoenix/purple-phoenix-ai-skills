@@ -85,7 +85,7 @@ applies and what to rotate first. Full guide: [skill README](plugins/purple-secu
 
 | Mode | Finds | Works for |
 |---|---|---|
-| **Repo audit** — `pq_repo_audit.py` | P-256 CA and leaf certificates, ES256 JWTs, ECDH P-256 (`secp256r1` / `prime256v1`), standalone X25519, Ed25519, RSA-2048 and RSA-1024, TLS 1.0/1.1, static-RSA, 3DES and RC4 suites, committed private keys, TLS config with no hybrid post-quantum group, AWS TLS policies in Terraform and CloudFormation, and settings that switch post-quantum off or set it wrongly (group lists, Go switches, TLS 1.3 off, Kyber drafts, old runtimes, false claims) | Any repo: Node, Python, Go, Java, nginx, Caddy, HAProxy, Terraform |
+| **Repo audit** — `pq_repo_audit.py` | P-256 CA and leaf certificates, ES256 JWTs, ECDH P-256 (`secp256r1` / `prime256v1`), standalone X25519, Ed25519, RSA-2048 and RSA-1024, TLS 1.0/1.1, static-RSA, 3DES and RC4 suites, committed private keys, TLS config with no hybrid post-quantum group, AWS TLS policies in Terraform, Terraform JSON and CloudFormation (not in prose files), and settings that switch post-quantum off or set it wrongly (group lists, Go switches, TLS 1.3 off, Kyber drafts, old runtimes, false claims) | Any repo: Node, Python, Go, Java, nginx, Caddy, HAProxy, Terraform |
 | **Live probe** — `pq_probe_check.py` | The certificate chain the site actually serves (P-256 CA check), the negotiated key-exchange group, TLS versions, legacy cipher suites, and the CDN in front | Sites on Vercel, Kinsta, Netlify, Cloudflare, CloudFront, Fastly or your own servers |
 
 The probe mode first proves the probe API is reachable, and names the problem when it is not:

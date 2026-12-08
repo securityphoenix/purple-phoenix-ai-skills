@@ -174,7 +174,7 @@ class Runtime(unittest.TestCase):
         self.assertEqual(rules("FROM debian:bookworm\nRUN apt-get install -y curl\n", "Dockerfile"), [])
         self.assertEqual(rules("FROM debian:trixie\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
         self.assertEqual(rules("FROM ubuntu:26.04\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
-        self.assertEqual(rules("FROM node:24-bookworm\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM node:24-bookworm\nRUN apt-get install -y nginx\n", "Dockerfile"), ["PQ-RUNTIME-OLD"])  # 4845369220
         self.assertEqual(rules("FROM mystery:1\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
     def test_commented_runtime_lines(self):
         self.assertEqual(rules("# FROM node:18\n", "Dockerfile"), [])
@@ -403,6 +403,82 @@ class Helpers(unittest.TestCase):
         self.assertEqual(c(["SecP256r1MLKEM768", "X25519"]), "hybrid-first")
         self.assertEqual(c(["secp384r1mlkem1024"]), "hybrid-first")
         self.assertEqual(c(["X25519", "SecP384r1MLKEM1024"]), "hybrid-later")
+
+
+class PR4Parsing(unittest.TestCase):
+    """PR #4 review: one test per comment (ids in the names' docstrings)."""
+    def sev(self, rel, text):
+        return [(f["rule"], f["severity"], f["line"]) for f in scan_text(rel, text)[0]]
+    def test_inline_comment_after_group_list(self):
+        """4845286650"""
+        self.assertEqual(rules("Groups = X25519:P-256 # compat\n", "openssl.cnf"), ["PQ-GROUPS-NO-HYBRID"])
+        self.assertEqual(rules("curves x25519 secp256r1 # c\n", "Caddyfile"), ["PQ-GROUPS-NO-HYBRID"])
+        self.assertEqual(rules("Groups = X25519MLKEM768:X25519 # c\n", "openssl.cnf"), [])
+        self.assertEqual(rules("jdk.tls.namedGroups=x25519,secp256r1 # c\n", "java.security"), ["PQ-GROUPS-NO-HYBRID"])
+    def test_yaml_items_at_key_indent(self):
+        """4845286725"""
+        found, owned = scan_text("gw.yaml", "ecdh_curves:\n- X25519\n- P-256\n")
+        self.assertEqual([f["rule"] for f in found], ["PQ-GROUPS-NO-HYBRID"])
+        self.assertEqual(owned, {1, 2, 3})
+        found, owned = scan_text("gw.yaml", "ecdh_curves:\n- X25519MLKEM768\nother: 1\n")
+        self.assertEqual(found, [])
+        self.assertNotIn(3, owned)
+        found, owned = scan_text("gw.yaml", "a:\n  ecdhCurves:\n    - X25519MLKEM768\n  - b\n")
+        self.assertEqual((found, owned), ([], {2, 3}))  # deeper items: a later item at the key indent is not ours
+    def test_protocol_lists_signed_and_commented(self):
+        """4845286813, 4845368998, PRR-012 (protocol part)"""
+        for t in ("SSLProtocol -all +TLSv1.2 -TLSv1.3\n", "SSLProtocol all -TLSv1.3\n", "SSLProtocol -all +tlsv1.2\n",
+                  "ssl_protocols TLSv1.2; # enable TLSv1.3 later\n", "ssl_protocols tlsv1.2;\n"):
+            self.assertEqual(rules(t, "httpd.conf"), ["PQ-TLS13-OFF"], t)
+        for t in ("SSLProtocol -all +TLSv1.2 +TLSv1.3\n", "SSLProtocol all -SSLv3\n", "ssl_protocols TLSv1.2 TLSv1.3;\n",
+                  "SSLProtocol -all +TLSv1.3\n", "ssl_protocols $protos;\n"):
+            self.assertEqual(rules(t, "httpd.conf"), [], t)
+    def test_default_inside_group_list(self):
+        """4845368960"""
+        for t in ("Groups = DEFAULT:X25519\n", "Groups = X25519:DEFAULT\n", "Groups = *DEFAULT:-X25519\n"):
+            self.assertNotIn("PQ-GROUPS-NO-HYBRID", rules(t, "openssl.cnf"), t)
+        self.assertEqual(rules("Groups = X25519:P-256\n", "openssl.cnf"), ["PQ-GROUPS-NO-HYBRID"])
+    def test_removed_group_applies_to_list_so_far(self):
+        """4845368978"""
+        self.assertEqual(rules("Groups = X25519MLKEM768:X25519:-X25519MLKEM768\n", "openssl.cnf"), ["PQ-GROUPS-NO-HYBRID"])
+        self.assertEqual(rules("Groups = X25519MLKEM768:X25519:-x25519mlkem768:X25519MLKEM768\n", "openssl.cnf"),
+                         ["PQ-HYBRID-NOT-FIRST"])
+        self.assertEqual(rules("Groups = X25519MLKEM768:X25519\n", "openssl.cnf"), [])
+    def test_unknown_yaml_list_keeps_generic_rules(self):
+        """4845369154"""
+        import tempfile
+        import pq_repo_audit
+        for body, want in (("ecdhCurves:\n  - prime256v1\n  - ${EXTRA_GROUP}\n", [2]), ("ecdhCurves:\n  - X25519MLKEM768\n  - prime256v1\n", [])):
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "c.yaml"), "w") as fh:
+                    fh.write(body)
+                got = [f["line"] for f in pq_repo_audit.audit(d) if f["rule"] == "PQ-P256-NAME"]
+            self.assertEqual(got, want, body)
+    def test_comment_in_go_mod_godebug_block(self):
+        """4845369016"""
+        self.assertEqual(rules("module x\n\ngo 1.24\n\ngodebug (\n    // tlsmlkem=0\n    default=go1.21\n)\n", "go.mod"), [])
+        self.assertEqual(self.sev("go.mod", "godebug (\n    tlsmlkem=0 // old peers\n)\n"), [("PQ-MLKEM-DISABLED", "high", 2)])
+        self.assertEqual(self.sev("main.go", "//go:debug tlsmlkem=0\n"), [("PQ-MLKEM-DISABLED", "high", 1)])
+        self.assertEqual(self.sev("go.mod", "godebug tlsmlkem=0\n"), [("PQ-MLKEM-DISABLED", "high", 1)])  # one-line form: pinned
+    def test_node_image_on_old_debian_installs_nginx(self):
+        """4845369220"""
+        self.assertEqual(self.sev("Dockerfile", "FROM node:24-bookworm\nRUN apt-get install -y nginx\n"), [("PQ-RUNTIME-OLD", "low", 1)])
+        self.assertEqual(rules("FROM python:3.12-slim-bookworm\nRUN apt-get install -y nginx\n", "Dockerfile"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("FROM node:24-bookworm\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM node:24-trixie\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM node:24-bookworm\nRUN apt-get install -y curl\n", "Dockerfile"), [])
+    def test_prefixed_docstring_opener_is_doc(self):
+        """4845368898 = PRR-021"""
+        for p in ("r", "f", "rb", "b", "R", "u"):
+            self.assertEqual(rules(p + '"""Set GODEBUG=tlsmlkem=0."""\n', "m.py"), [], p)
+            self.assertEqual(rules('def f():\n    %s"""GODEBUG=tlsmlkem=0\n    """\n' % p, "m.py"), [], p)
+        self.assertEqual(rules('def f():\n    r"""Doc.\n    GODEBUG=tlsmlkem=0\n    """\n', "m.py"), [])
+        self.assertEqual(rules('x = r"""GODEBUG=tlsmlkem=0"""\n', "m.py"), ["PQ-MLKEM-DISABLED"])
+        self.assertEqual(rules('bar"""GODEBUG=tlsmlkem=0"""\n', "m.py"), ["PQ-MLKEM-DISABLED"])
+    def test_long_line_still_steps_doc_state(self):
+        """4845369033 = PRR-018(a)"""
+        go = "/* start\n" + "x" * 2097 + " */\n" + 'os.Setenv("GODEBUG", "tlsmlkem=0")\n'
+        self.assertEqual(self.sev("main.go", go), [("PQ-MLKEM-DISABLED", "high", 3)])
 
 
 if __name__ == "__main__":

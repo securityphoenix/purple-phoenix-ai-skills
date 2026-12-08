@@ -20,7 +20,7 @@ J=$(python3 -I $S/pq_repo_audit.py "$T/site" --json); rc=$?
 for r in PQ-KEY-LEAK PQ-P256-CERT PQ-P256-NAME PQ-ES256 PQ-ED25519 PQ-RSA-2048 PQ-TLS-OLD PQ-LEGACY-CIPHER PQ-NO-HYBRID PQ-EDGE-MANAGED; do
   has "$J" "\"$r\"" "rule $r fires"
 done
-for r in PQ-IAC-DEFAULT-POLICY PQ-IAC-NO-PQ PQ-ACM-P256; do
+for r in PQ-IAC-DEFAULT-POLICY PQ-IAC-OLD-POLICY PQ-ACM-P256; do
   has "$J" "\"$r\"" "rule $r fires"
 done
 sev() { python3 -I -c 'import json,sys; sys.exit(0 if any(x["rule"]==sys.argv[1] and x["severity"]==sys.argv[2] and x["file"].startswith(sys.argv[3]) for x in json.load(sys.stdin)["findings"]) else 1)' "$2" "$3" "$4" <<<"$1"; }
@@ -69,10 +69,18 @@ has "$O" '"p256_ca": true' "P-256 CA detected in served chain"
 has "$O" '"tls_1_0_1_1": true' "TLS 1.0/1.1 accepted detected"
 has "$O" '"static_rsa": true' "static RSA detected"
 has "$O" '"grade": "[DF]"' "weak host graded D or F"
-python3 -I $S/pq_probe_check.py --api http://localhost:8080/nope --host vuln.example.com | grep -q 'wrong-path' && ok "wrong path diagnosed" || bad "wrong path"
-python3 -I $S/pq_probe_check.py --api http://localhost:1/api/pq-scan --host vuln.example.com | grep -q 'unreachable' && ok "closed port diagnosed" || bad "closed port"
-python3 -I $S/pq_probe_check.py --api http://localhost:8080/healthz --host vuln.example.com | grep -q 'not-json' && ok "non-JSON diagnosed" || bad "non-json"
-python3 -I $S/pq_probe_check.py --api $A --host not_a_host | grep -q 'bad-request' && ok "bad host rejected" || bad "bad host"
-python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin http://localhost:8080 | grep -q 'same-origin, ok' && ok "same-origin page not flagged for CORS" || bad "same-origin CORS"
-python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin https://other.example | grep -q 'BLOCKED' && ok "cross-origin page without CORS flagged" || bad "cross-origin CORS"
+# the probe exits 2 when the API is unusable and 3 when the scanned host fails a gate, so check the status apart from the text (pipefail would fail every grep -q pipe)
+want() { [ "$rc" -eq "$1" ] && [[ "$O" == *"$2"* ]] && ok "$3" || bad "$3 (exit $rc)"; }
+O=$(python3 -I $S/pq_probe_check.py --api http://localhost:8080/nope --host vuln.example.com); rc=$?
+want 2 'wrong-path' "wrong path diagnosed"
+O=$(python3 -I $S/pq_probe_check.py --api http://localhost:1/api/pq-scan --host vuln.example.com); rc=$?
+want 2 'unreachable' "closed port diagnosed"
+O=$(python3 -I $S/pq_probe_check.py --api http://localhost:8080/healthz --host vuln.example.com); rc=$?
+want 2 'not-json' "non-JSON diagnosed"
+O=$(python3 -I $S/pq_probe_check.py --api $A --host not_a_host); rc=$?
+want 2 'bad-request' "bad host rejected"
+O=$(python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin http://localhost:8080); rc=$?
+want 3 'same-origin, ok' "same-origin page not flagged for CORS"
+O=$(python3 -I $S/pq_probe_check.py --api $A --host vuln.example.com --port 8443 --origin https://other.example); rc=$?
+want 3 'BLOCKED' "cross-origin page without CORS flagged"
 exit $fail

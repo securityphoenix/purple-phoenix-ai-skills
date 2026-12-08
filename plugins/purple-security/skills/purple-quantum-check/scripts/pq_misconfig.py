@@ -279,7 +279,7 @@ def _go_debug(rel, n, line, st):
             st["block"] = True
         elif st.get("block") and line.strip().startswith(")"):
             st["block"] = False
-        elif st.get("block") and MLKEM_OFF.search(line):
+        elif st.get("block") and MLKEM_OFF.search(line.split("//")[0]):  # not in a `//` comment
             hit = True
     elif st.get("k8s") and K8S_VALUE.match(line):
         hit = True
@@ -312,10 +312,10 @@ def scan_text(rel, text):
         owned |= cov
         out.extend(_judge(rel, first, lines[first - 1].strip(), toks))
     for n, line in enumerate(lines, 1):
+        is_doc = docs.step(line)  # also on long lines, so a comment they close or open is tracked
         if len(line) > 2000:
             continue
         out.extend(_claim(rel, n, line))
-        is_doc = docs.step(line)
         if not prose:
             out.extend(_go_debug(rel, n, line, st))
         if COMMENT.match(line):

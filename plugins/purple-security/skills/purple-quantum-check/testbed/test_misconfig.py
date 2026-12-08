@@ -454,6 +454,24 @@ class PR4Parsing(unittest.TestCase):
                     fh.write(body)
                 got = [f["line"] for f in pq_repo_audit.audit(d) if f["rule"] == "PQ-P256-NAME"]
             self.assertEqual(got, want, body)
+    def test_comment_in_go_mod_godebug_block(self):
+        """4845369016"""
+        self.assertEqual(rules("module x\n\ngo 1.24\n\ngodebug (\n    // tlsmlkem=0\n    default=go1.21\n)\n", "go.mod"), [])
+        self.assertEqual(self.sev("go.mod", "godebug (\n    tlsmlkem=0 // old peers\n)\n"), [("PQ-MLKEM-DISABLED", "high", 2)])
+        self.assertEqual(self.sev("main.go", "//go:debug tlsmlkem=0\n"), [("PQ-MLKEM-DISABLED", "high", 1)])
+        self.assertEqual(self.sev("go.mod", "godebug tlsmlkem=0\n"), [("PQ-MLKEM-DISABLED", "high", 1)])  # one-line form: pinned
+    def test_prefixed_docstring_opener_is_doc(self):
+        """4845368898 = PRR-021"""
+        for p in ("r", "f", "rb", "b", "R", "u"):
+            self.assertEqual(rules(p + '"""Set GODEBUG=tlsmlkem=0."""\n', "m.py"), [], p)
+            self.assertEqual(rules('def f():\n    %s"""GODEBUG=tlsmlkem=0\n    """\n' % p, "m.py"), [], p)
+        self.assertEqual(rules('def f():\n    r"""Doc.\n    GODEBUG=tlsmlkem=0\n    """\n', "m.py"), [])
+        self.assertEqual(rules('x = r"""GODEBUG=tlsmlkem=0"""\n', "m.py"), ["PQ-MLKEM-DISABLED"])
+        self.assertEqual(rules('bar"""GODEBUG=tlsmlkem=0"""\n', "m.py"), ["PQ-MLKEM-DISABLED"])
+    def test_long_line_still_steps_doc_state(self):
+        """4845369033 = PRR-018(a)"""
+        go = "/* start\n" + "x" * 2097 + " */\n" + 'os.Setenv("GODEBUG", "tlsmlkem=0")\n'
+        self.assertEqual(self.sev("main.go", go), [("PQ-MLKEM-DISABLED", "high", 3)])
 
 
 if __name__ == "__main__":

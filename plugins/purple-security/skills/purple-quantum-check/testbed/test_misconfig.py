@@ -155,6 +155,15 @@ class Runtime(unittest.TestCase):
         self.assertEqual(rules(cf, "tg.yaml"), ["PQ-ORIGIN-LEG"])
         self.assertEqual(rules("Protocol: HTTPS\n", "other.yaml"), [])
         self.assertEqual(rules('resource "aws_lb_target_group" "a" {\n  protocol = "HTTP"\n}\n', "edge.tf"), [])
+        hc = 'resource "aws_lb_target_group" "a" {\n  protocol = "HTTP"\n  health_check {\n    protocol = "HTTPS"\n  }\n}\n'
+        self.assertEqual(rules(hc, "edge.tf"), [])  # nested health check is not the origin protocol
+        hc2 = 'resource "aws_lb_target_group" "a" {\n  health_check {\n    protocol = "HTTP"\n  }\n  protocol = "HTTPS"\n}\n'
+        self.assertEqual(rules(hc2, "edge.tf"), ["PQ-ORIGIN-LEG"])
+        lst = ("Resources:\n  TG:\n    Type: AWS::ElasticLoadBalancingV2::TargetGroup\n    Properties:\n      Protocol: HTTP\n"
+               "  L:\n    Type: AWS::ElasticLoadBalancingV2::Listener\n    Properties:\n      Protocol: HTTPS\n")
+        self.assertEqual(rules(lst, "tg.yaml"), [])  # Listener HTTPS is not a target group
+        js = '{"TG": {"Type": "AWS::ElasticLoadBalancingV2::TargetGroup", "Properties": {\n"Protocol": "HTTPS"}}}\n'
+        self.assertEqual(rules(js, "tg.json"), ["PQ-ORIGIN-LEG"])
         both = tf + 'origin_protocol_policy = "https-only"\n'
         self.assertEqual(rules(both, "edge.tf"), ["PQ-ORIGIN-LEG"])  # one per file
 

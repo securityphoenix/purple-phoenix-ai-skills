@@ -81,6 +81,7 @@ ORIGIN_POLICY = re.compile(r"""(?i)\borigin_?protocol_?policy["']?\s*[:=]\s*["']
 TF_TG = re.compile(r"""\bresource\s+["']aws_a?lb_target_group["']""")
 TF_HTTPS = re.compile(r"""^\s*protocol\s*=\s*["']HTTPS["']""")
 CFN_TG = re.compile(r"AWS::ElasticLoadBalancingV2::TargetGroup")
+CFN_TYPE = re.compile(r"""^\s*["']?Type["']?\s*:""")
 CFN_HTTPS = re.compile(r"""^\s*["']?Protocol["']?\s*:\s*["']?HTTPS\b""")
 
 
@@ -323,19 +324,22 @@ def _distro_lead(rel, lines):
 
 def _origin_leg(rel, lines):
     """One info finding per file when it shows an edge-to-origin HTTPS hop."""
-    in_tf, cfn_at = False, -1000
+    depth, cfn_at = 0, -1000  # depth > 0: inside an aws_lb_target_group block
     for n, line in enumerate(lines, 1):
         if len(line) > 2000 or COMMENT.match(line):
             continue
         hit = ORIGIN_POLICY.search(line)
         if TF_TG.search(line):
-            in_tf = True
-        elif in_tf and line.startswith("}"):
-            in_tf = False
-        elif in_tf and TF_HTTPS.match(line):
-            hit = True
+            depth = 1
+        elif depth:
+            if depth == 1 and TF_HTTPS.match(line):  # own protocol only, not a nested health_check
+                hit = True
+            depth += line.count("{") - line.count("}")
+            depth = max(depth, 0)
         if CFN_TG.search(line):
             cfn_at = n
+        elif CFN_TYPE.match(line):
+            cfn_at = -1000  # another resource starts: close the window
         elif n - cfn_at <= 40 and CFN_HTTPS.match(line):
             hit = True
         if hit:

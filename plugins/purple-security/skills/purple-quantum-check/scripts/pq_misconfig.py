@@ -58,6 +58,32 @@ MLDSA_PATH = re.compile(r"(?i)mldsa|ml-dsa|dilithium")
 MLDSA_GEN = re.compile(r"(?i)\bopenssl\s+req\b.*-newkey\s+(?:ML-DSA|mldsa)")
 
 
+# Tier 3: runtimes that cannot negotiate the hybrid group. Versions are compared as integers.
+GO_MIN = 24  # Go 1.24 offers X25519MLKEM768 by default
+NODE_MIN, NODE22_MIN_MINOR = 22, 20  # Node 22.20.0 is the first 22.x with OpenSSL 3.5
+GO_MOD = re.compile(r"^\s*go\s+1\.(\d+)")
+FROM_GO = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?golang:1\.(\d+)")
+FROM_NODE = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?node:v?(\d+)(?:\.(\d+))?")
+NODE_FILE = re.compile(r"^\s*v?(\d+)(?:\.(\d+))?")
+NODE_ENGINE = re.compile(r"""["']node["']\s*:\s*["'][^\d"']*(\d+)(?:\.(\d+))?""")
+SSL_OLD = re.compile(r"(?i)\blibssl1\.1\b|\bopenssl@1\.1\b|\bopenssl-1\.1\b")
+SSL_VER = re.compile(r"""\bOPENSSL_VERSION\b["']?\s*[= ]\s*["']?v?(\d+)\.(\d+)""")
+FROM_ANY = re.compile(r"(?i)^\s*FROM\s+(?:--\S+\s+)?(?:docker\.io/library/)?(\S+)")
+# Distro images whose system OpenSSL is older than 3.5 (names and versions as integers or codenames).
+OLD_DISTRO = {"debian": {"bullseye", "bookworm", "11", "12"},
+              "ubuntu": {"focal", "jammy", "noble", "20.04", "22.04", "24.04"}}
+TAG_KEY = {"debian": re.compile(r"[a-z]+|\d+"), "ubuntu": re.compile(r"[a-z]+|\d+\.\d+")}
+TLS_PKG = re.compile(r"\b(?:nginx|haproxy|apache2|lighttpd|stunnel4|openssl)\b")
+INSTALL = re.compile(r"\b(?:apt-get|apt|yum|dnf|microdnf)\b.*\binstall\b|\bapk\b.*\badd\b")
+
+# Edge-to-origin TLS hop.
+ORIGIN_POLICY = re.compile(r"""(?i)\borigin_?protocol_?policy["']?\s*[:=]\s*["']?https-only""")
+TF_TG = re.compile(r"""\bresource\s+["']aws_a?lb_target_group["']""")
+TF_HTTPS = re.compile(r"""^\s*protocol\s*=\s*["']HTTPS["']""")
+CFN_TG = re.compile(r"AWS::ElasticLoadBalancingV2::TargetGroup")
+CFN_HTTPS = re.compile(r"""^\s*["']?Protocol["']?\s*:\s*["']?HTTPS\b""")
+
+
 def finding(rule, category, severity, rel, line, match, message, fix):
     return {"rule": rule, "severity": severity, "category": category, "file": rel,
             "line": line, "match": match[:160], "message": message, "fix": fix}
@@ -233,6 +259,96 @@ def _wrong(rel, n, line):
     return out
 
 
+def _runtime_msg(what, tail="It cannot negotiate X25519MLKEM768."):
+    return what + ". " + tail
+
+
+def _old(rel, n, line, what):
+    return finding("PQ-RUNTIME-OLD", "pq-runtime", "medium", rel, n, line.strip(),
+                   _runtime_msg(what),
+                   "Go 1.24+, Node 24 (or Node 22 with OpenSSL 3.5), OpenSSL 3.5+, Debian trixie.")
+
+
+def _node_old(major, minor):
+    return major < NODE_MIN or (major == NODE_MIN and minor is not None and minor < NODE22_MIN_MINOR)
+
+
+def _runtime_line(rel, n, line):
+    base = os.path.basename(rel)
+    out = []
+    if base == "go.mod":
+        m = GO_MOD.match(line)
+        if m and int(m.group(1)) < GO_MIN:
+            out.append(_old(rel, n, line, "Go 1.%s in go.mod" % m.group(1)))
+        return out
+    m = FROM_GO.match(line)
+    if m and int(m.group(1)) < GO_MIN:
+        out.append(_old(rel, n, line, "Go 1.%s image" % m.group(1)))
+    m = FROM_NODE.match(line) or (NODE_ENGINE.search(line) if base == "package.json" else None) \
+        or (NODE_FILE.match(line) if base in (".nvmrc", ".node-version") else None)
+    if m:
+        minor = int(m.group(2)) if m.group(2) else None
+        if _node_old(int(m.group(1)), minor):
+            out.append(_old(rel, n, line, "Node %s%s" % (m.group(1), "." + m.group(2) if m.group(2) else "")))
+    pin = SSL_OLD.search(line)
+    v = SSL_VER.search(line)
+    if pin or (v and (int(v.group(1)), int(v.group(2))) < (3, 5)):
+        out.append(_old(rel, n, line, "OpenSSL older than 3.5 pinned (%s)" % (pin.group(0) if pin else v.group(1) + "." + v.group(2))))
+    return out
+
+
+def _distro_lead(rel, lines):
+    """Low lead: final image stage is a distro with OpenSSL < 3.5 and installs a TLS server."""
+    last = None
+    for i, line in enumerate(lines):
+        if not COMMENT.match(line) and FROM_ANY.match(line):
+            last = i
+    if last is None:
+        return []
+    img = FROM_ANY.match(lines[last]).group(1).lower()
+    name, _, tag = img.partition(":")
+    if name not in OLD_DISTRO:
+        return []
+    tag = tag.replace("-slim", "")
+    key = TAG_KEY[name].match(tag)
+    if not key or key.group(0) not in OLD_DISTRO[name]:
+        return []
+    for line in lines[last + 1:]:
+        if not COMMENT.match(line) and INSTALL.search(line) and TLS_PKG.search(line):
+            return [finding("PQ-RUNTIME-OLD", "pq-runtime", "low", rel, last + 1, lines[last].strip(),
+                            _runtime_msg("Image %s installs a TLS server" % img, "The system OpenSSL in this image is older than 3.5."),
+                            "Go 1.24+, Node 24 (or Node 22 with OpenSSL 3.5), OpenSSL 3.5+, Debian trixie.")]
+    return []
+
+
+def _origin_leg(rel, lines):
+    """One info finding per file when it shows an edge-to-origin HTTPS hop."""
+    in_tf, cfn_at = False, -1000
+    for n, line in enumerate(lines, 1):
+        if len(line) > 2000 or COMMENT.match(line):
+            continue
+        hit = ORIGIN_POLICY.search(line)
+        if TF_TG.search(line):
+            in_tf = True
+        elif in_tf and line.startswith("}"):
+            in_tf = False
+        elif in_tf and TF_HTTPS.match(line):
+            hit = True
+        if CFN_TG.search(line):
+            cfn_at = n
+        elif n - cfn_at <= 40 and CFN_HTTPS.match(line):
+            hit = True
+        if hit:
+            return [finding("PQ-ORIGIN-LEG", "edge", "info", rel, n, line.strip(),
+                            "Edge-to-origin TLS hop found. It is a separate connection with its own key exchange.",
+                            "Probe the origin host directly, or check the edge's origin TLS settings.")]
+    return []
+
+
+def _is_dockerfile(base):
+    return base == "Dockerfile" or base.startswith("Dockerfile.") or base.endswith(".Dockerfile")
+
+
 def scan_text(rel, text):
     """Return (findings, owned_line_numbers) for one file."""
     out, owned = [], set()
@@ -245,10 +361,16 @@ def scan_text(rel, text):
             continue
         out.extend(_switches(rel, n, line))
         out.extend(_wrong(rel, n, line))
+        if not rel.endswith(".md"):
+            out.extend(_runtime_line(rel, n, line))
         if n in owned:
             continue
         toks = parse_groups(line, rel)
         if toks:
             owned.add(n)
             out.extend(_judge(rel, n, line.strip(), toks))
+    if not rel.endswith(".md"):
+        if _is_dockerfile(os.path.basename(rel)):
+            out.extend(_distro_lead(rel, lines))
+        out.extend(_origin_leg(rel, lines))
     return out, owned

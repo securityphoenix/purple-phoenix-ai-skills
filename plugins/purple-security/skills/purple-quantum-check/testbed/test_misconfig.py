@@ -108,6 +108,57 @@ class WrongConfig(unittest.TestCase):
         self.assertEqual(rules("ssl_certificate /etc/ssl/ecdsa-p384.pem;\n", "nginx.conf"), [])
 
 
+class Runtime(unittest.TestCase):
+    def test_go_versions(self):
+        self.assertEqual(rules("module x\n\ngo 1.22\n", "go.mod"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("go 1.24.3\n", "go.mod"), [])
+        self.assertEqual(rules("go 1.100\n", "go.mod"), [])  # integers, not strings
+        self.assertEqual(rules("FROM golang:1.23-alpine AS build\n", "Dockerfile"), ["PQ-RUNTIME-OLD"])
+    def test_node_versions(self):
+        self.assertEqual(rules("18\n", ".nvmrc"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("v20.11.0\n", ".node-version"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("FROM node:20-slim\n", "Dockerfile"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("FROM node:24-bookworm\n", "Dockerfile"), [])   # Node bundles its own OpenSSL
+        self.assertEqual(rules('"engines": { "node": ">=18" }\n', "package.json"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules('"engines": { "node": ">=22" }\n', "package.json"), [])
+    def test_node22_minor(self):
+        self.assertEqual(rules("22.19.0\n", ".nvmrc"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("22.9.0\n", ".nvmrc"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("22.20.0\n", ".nvmrc"), [])
+        self.assertEqual(rules("22\n", ".nvmrc"), [])  # minor unknown
+        self.assertEqual(rules("FROM node:22.12-slim\n", "Dockerfile"), ["PQ-RUNTIME-OLD"])
+    def test_openssl_pins(self):
+        for t in ("RUN apt-get install -y libssl1.1\n", "brew install openssl@1.1\n", "ENV OPENSSL_VERSION=3.0.13\n"):
+            self.assertEqual(rules(t, "Dockerfile"), ["PQ-RUNTIME-OLD"], t)
+        self.assertEqual(rules("ENV OPENSSL_VERSION=3.5.1\n", "Dockerfile"), [])
+        self.assertEqual(rules("ENV OPENSSL_VERSION=3.10.0\n", "Dockerfile"), [])
+    def test_distro_openssl_with_tls_server(self):
+        d = "FROM debian:bookworm\nRUN apt-get update && apt-get install -y nginx\n"
+        found = scan_text("Dockerfile", d)[0]
+        self.assertEqual([(f["rule"], f["severity"]) for f in found], [("PQ-RUNTIME-OLD", "low")])
+        self.assertEqual(rules("FROM ubuntu:22.04\nRUN apt-get install -y haproxy\n", "Dockerfile.prod"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("FROM debian:12-slim\nRUN apk add stunnel4 openssl\n", "app.Dockerfile"), ["PQ-RUNTIME-OLD"])
+        self.assertEqual(rules("FROM debian:bookworm\nRUN apt-get install -y curl\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM debian:trixie\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM ubuntu:26.04\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM node:24-bookworm\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+        self.assertEqual(rules("FROM mystery:1\nRUN apt-get install -y nginx\n", "Dockerfile"), [])
+    def test_commented_runtime_lines(self):
+        self.assertEqual(rules("# FROM node:18\n", "Dockerfile"), [])
+    def test_origin_leg(self):
+        tf = 'resource "aws_lb_target_group" "app" {\n  protocol = "HTTPS"\n}\n'
+        self.assertEqual(rules(tf, "edge.tf"), ["PQ-ORIGIN-LEG"])
+        self.assertEqual(rules('origin_protocol_policy = "https-only"\n', "cdn.tf"), ["PQ-ORIGIN-LEG"])
+        self.assertEqual(rules("OriginProtocolPolicy: https-only\n", "stack.yaml"), ["PQ-ORIGIN-LEG"])
+        self.assertEqual(rules('"OriginProtocolPolicy": "https-only"\n', "stack.json"), ["PQ-ORIGIN-LEG"])
+        cf = "Type: AWS::ElasticLoadBalancingV2::TargetGroup\nProperties:\n  Protocol: HTTPS\n"
+        self.assertEqual(rules(cf, "tg.yaml"), ["PQ-ORIGIN-LEG"])
+        self.assertEqual(rules("Protocol: HTTPS\n", "other.yaml"), [])
+        self.assertEqual(rules('resource "aws_lb_target_group" "a" {\n  protocol = "HTTP"\n}\n', "edge.tf"), [])
+        both = tf + 'origin_protocol_policy = "https-only"\n'
+        self.assertEqual(rules(both, "edge.tf"), ["PQ-ORIGIN-LEG"])  # one per file
+
+
 class Helpers(unittest.TestCase):
     def test_classify(self):
         c = pq_misconfig.classify

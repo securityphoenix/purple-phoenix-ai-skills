@@ -101,6 +101,16 @@ The probe API (`testbed/pq-scan.js`) needs **Node 22 or later**, and Node 24 is
 recommended. An older runtime has no ML-KEM, so the probe reports the hybrid groups as
 `unknown`, not `absent`. The probe check prints a `NOTE` when this happens.
 
+Runtime floors the audit checks (`PQ-RUNTIME-OLD`), checked 8 Dec 2026:
+
+| Runtime | Floor for hybrid post-quantum key exchange |
+|---|---|
+| Go | 1.24 |
+| Node | 24, or 22.20 and later (22.20.0 bundles OpenSSL 3.5.2) |
+| OpenSSL | 3.5 |
+| Debian | trixie (OpenSSL 3.5). bullseye has 1.1.1, bookworm has 3.0 |
+| Ubuntu | 26.04 (OpenSSL 3.5). 20.04 has 1.1.1, 22.04 and 24.04 have 3.0 |
+
 ## 5. Probe API compatibility
 
 `pq_probe_check.py` expects these keys in the API JSON: `grade`, `score`, `protocols`,

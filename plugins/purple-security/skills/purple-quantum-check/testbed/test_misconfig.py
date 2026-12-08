@@ -18,6 +18,8 @@ class GroupLists(unittest.TestCase):
         self.assertEqual(rules("ssl_ecdh_curve X25519:prime256v1;\n", "nginx.conf"), ["PQ-GROUPS-NO-HYBRID"])
     def test_nginx_hybrid_first_is_clean(self):
         self.assertEqual(rules("ssl_ecdh_curve X25519MLKEM768:X25519;\n", "nginx.conf"), [])
+    def test_nginx_secp384_mlkem1024_hybrid_is_clean(self):
+        self.assertEqual(rules("ssl_ecdh_curve SecP384r1MLKEM1024:secp384r1;\n", "nginx.conf"), [])
     def test_openssl_cnf_groups(self):
         self.assertEqual(rules("Groups = X25519:P-256\n", "openssl.cnf"), ["PQ-GROUPS-NO-HYBRID"])
     def test_node_python_java(self):
@@ -330,6 +332,9 @@ class Helpers(unittest.TestCase):
         self.assertEqual(c(["MLKEM768"]), "pure-mlkem")
         self.assertEqual(c(["X25519Kyber768Draft00", "X25519MLKEM768"]), "draft")
         self.assertEqual(c(["X25519", "P-256"]), "classical")
+        self.assertEqual(c(["SecP256r1MLKEM768", "X25519"]), "hybrid-first")
+        self.assertEqual(c(["secp384r1mlkem1024"]), "hybrid-first")
+        self.assertEqual(c(["X25519", "SecP384r1MLKEM1024"]), "hybrid-later")
 
 
 if __name__ == "__main__":

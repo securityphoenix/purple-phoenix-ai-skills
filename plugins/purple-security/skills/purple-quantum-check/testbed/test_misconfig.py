@@ -286,6 +286,42 @@ class MoreRuntime(unittest.TestCase):
             self.assertEqual(rules("FROM debian:bookworm\n" + t, "Dockerfile"), [], t)
 
 
+class PinnedSeverities(unittest.TestCase):
+    """Severity decides the default --fail-on high gate, so pin (rule, severity), not just the rule id."""
+    def sev(self, rel, text):
+        return sorted((f["rule"], f["severity"]) for f in scan_text(rel, text)[0])
+
+    def test_mlkem_disabled_is_high_on_every_form(self):
+        cases = [("Dockerfile", "GODEBUG=tlsmlkem=0\n"), ("Dockerfile", 'ENV GODEBUG="http2client=0,tlsmlkem=0"\n'),
+                 ("Dockerfile", "GODEBUG: tlskyber=0\n"), ("x.go", "//go:debug tlsmlkem=0\n"),
+                 ("x.go", "//go:debug tlskyber=0\n"), ("go.mod", "godebug tlsmlkem=0\n"),
+                 ("go.mod", "godebug (\n\tdefault=go1.21\n\ttlsmlkem=0\n)\n"),
+                 ("k8s.yaml", "- name: GODEBUG\n  value: \"tlsmlkem=0\"\n")]
+        for rel, t in cases:
+            self.assertEqual(self.sev(rel, t), [("PQ-MLKEM-DISABLED", "high")], (rel, t))
+    def test_tls13_off_is_medium(self):
+        for rel, t in (("nginx.conf", "ssl_protocols TLSv1.2;\n"), ("s.go", "MaxVersion: tls.VersionTLS12,\n"),
+                       ("cf.tf", 'tls_1_3 = "off"\n')):
+            self.assertEqual(self.sev(rel, t), [("PQ-TLS13-OFF", "medium")], rel)
+    def test_groups_no_hybrid_is_medium(self):
+        self.assertEqual(self.sev("nginx.conf", "ssl_ecdh_curve X25519:prime256v1;\n"), [("PQ-GROUPS-NO-HYBRID", "medium")])
+    def test_mlkem_alone_is_medium(self):
+        self.assertEqual(self.sev("haproxy.cfg", "bind :443 ssl crt site.pem curves MLKEM768\n"), [("PQ-MLKEM-ALONE", "medium")])
+    def test_hybrid_not_first_is_low(self):
+        self.assertEqual(self.sev("nginx.conf", "ssl_ecdh_curve X25519:X25519MLKEM768;\n"), [("PQ-HYBRID-NOT-FIRST", "low")])
+    def test_mldsa_public_is_medium(self):
+        self.assertEqual(self.sev("nginx.conf", "ssl_certificate /etc/ssl/mldsa65-cert.pem;\n"), [("PQ-MLDSA-PUBLIC", "medium")])
+    def test_runtime_old_is_medium_except_distro_lead(self):
+        for rel, t in (("go.mod", "go 1.22\n"), (".nvmrc", "18\n"), ("Dockerfile", "ENV OPENSSL_VERSION=3.0.13\n")):
+            self.assertEqual(self.sev(rel, t), [("PQ-RUNTIME-OLD", "medium")], rel)
+    def test_origin_leg_is_info(self):
+        self.assertEqual(self.sev("cdn.tf", 'origin_protocol_policy = "https-only"\n'), [("PQ-ORIGIN-LEG", "info")])
+    def test_false_claim_is_low(self):
+        self.assertEqual(self.sev("SECURITY.md", "We use Ed25519 keys, which are quantum-safe.\n"), [("PQ-FALSE-CLAIM", "low")])
+    def test_draft_name_is_high_in_config(self):
+        self.assertEqual(self.sev("s.js", "ecdhCurve: 'x25519_kyber768'\n"), [("PQ-DRAFT-NAME", "high")])
+
+
 class Helpers(unittest.TestCase):
     def test_classify(self):
         c = pq_misconfig.classify

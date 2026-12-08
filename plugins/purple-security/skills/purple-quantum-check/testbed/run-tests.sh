@@ -23,6 +23,9 @@ done
 for r in PQ-IAC-DEFAULT-POLICY PQ-IAC-NO-PQ PQ-ACM-P256; do
   has "$J" "\"$r\"" "rule $r fires"
 done
+sev() { python3 -I -c 'import json,sys; sys.exit(0 if any(x["rule"]==sys.argv[1] and x["severity"]==sys.argv[2] and x["file"].startswith(sys.argv[3]) for x in json.load(sys.stdin)["findings"]) else 1)' "$2" "$3" "$4" <<<"$1"; }
+sev "$J" PQ-IAC-DEFAULT-POLICY high infra/ && ok "PQ-IAC-DEFAULT-POLICY is high on IaC" || bad "PQ-IAC-DEFAULT-POLICY severity on IaC"
+sev "$J" PQ-TLS-OLD high infra/ && ok "IaC PQ-TLS-OLD is high" || bad "IaC PQ-TLS-OLD severity"
 has "$J" '"ELBSecurityPolicy-2016-08"' "old ELB policy flagged in Terraform"
 has "$J" '"infra/stack.yaml"' "CloudFormation template audited"
 C=$(python3 -I $S/pq_repo_audit.py iac-clean --json --fail-on low); rc=$?

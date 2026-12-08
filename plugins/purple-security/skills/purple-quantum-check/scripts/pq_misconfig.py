@@ -47,6 +47,16 @@ TLS_MAX = [
 # nginx and Apache protocol lists: bad when TLS 1.2 is there and TLS 1.3 is not.
 TLS_LIST = re.compile(r"(?i)^\s*(?:ssl_protocols|SSLProtocol)\s+(.+)$")
 
+# Pre-standard draft names. Checked on every line, not only group lists.
+DRAFT_NAME = re.compile(r"(?i)\b\w*kyber\w*\b|\bdilithium[235]\b")
+# TLS server certificate directives (value = path) and ML-DSA key generation.
+CERT_PATH = [
+    re.compile(r"^\s*(?:ssl_certificate|SSLCertificateFile|tls_certificate)\s+(\S+)"),
+    re.compile(r"\bcrt\s+(\S+)"),
+]
+MLDSA_PATH = re.compile(r"(?i)mldsa|ml-dsa|dilithium")
+MLDSA_GEN = re.compile(r"(?i)\bopenssl\s+req\b.*-newkey\s+(?:ML-DSA|mldsa)")
+
 
 def finding(rule, category, severity, rel, line, match, message, fix):
     return {"rule": rule, "severity": severity, "category": category, "file": rel,
@@ -168,7 +178,17 @@ def _judge(rel, n, match, tokens):
         return [finding("PQ-GROUPS-NO-HYBRID", "pq-disabled", "medium", rel, n, match,
                         "Explicit key-exchange group list with no hybrid post-quantum group. It replaces the library default.",
                         "Put X25519MLKEM768 first in the list, keep the classical groups after it.")]
-    return []
+    if kind == "pure-mlkem":
+        msg = "Pure ML-KEM with no classical half. Most clients do not offer it."
+        if any(t.upper().replace("-", "") == "MLKEM1024" for t in tokens):
+            msg += " Exception: CNSA 2.0 systems may require pure ML-KEM-1024."
+        return [finding("PQ-MLKEM-ALONE", "pq-config", "medium", rel, n, match, msg,
+                        "Use the hybrid X25519MLKEM768 (or SecP384r1MLKEM1024).")]
+    if kind == "hybrid-later":
+        return [finding("PQ-HYBRID-NOT-FIRST", "pq-config", "low", rel, n, match,
+                        "A classical group comes before the hybrid. With server preference on, the server picks the classical group.",
+                        "Move X25519MLKEM768 to the front of the list.")]
+    return []  # "draft" is reported by the per-line PQ-DRAFT-NAME rule only
 
 
 def _tls_off(line):
@@ -192,6 +212,27 @@ def _switches(rel, n, line):
     return out
 
 
+def _wrong(rel, n, line):
+    out = []
+    m = None if GODEBUG_OFF.search(line) else DRAFT_NAME.search(line)  # tlskyber=0 is a Go switch
+    if m:
+        out.append(finding("PQ-DRAFT-NAME", "pq-draft", "high", rel, n, line.strip(),
+                           "Pre-standard Kyber/Dilithium draft name. Current clients no longer negotiate it (Chrome removed it in version 131).",
+                           "Use X25519MLKEM768 for key exchange; ML-DSA for signatures."))
+    hit = MLDSA_GEN.search(line)
+    if not hit:
+        for rx in CERT_PATH:
+            c = rx.search(line)
+            if c and MLDSA_PATH.search(c.group(1)):
+                hit = c
+                break
+    if hit:
+        out.append(finding("PQ-MLDSA-PUBLIC", "pq-config", "medium", rel, n, line.strip(),
+                           "ML-DSA certificate for TLS. Browsers do not trust ML-DSA chains for public TLS yet.",
+                           "Serve an ECDSA P-384 or RSA chain to public clients; keep ML-DSA for internal or pilot endpoints."))
+    return out
+
+
 def scan_text(rel, text):
     """Return (findings, owned_line_numbers) for one file."""
     out, owned = [], set()
@@ -203,6 +244,7 @@ def scan_text(rel, text):
         if len(line) > 2000 or COMMENT.match(line):
             continue
         out.extend(_switches(rel, n, line))
+        out.extend(_wrong(rel, n, line))
         if n in owned:
             continue
         toks = parse_groups(line, rel)

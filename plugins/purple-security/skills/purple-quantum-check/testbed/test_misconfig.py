@@ -90,6 +90,24 @@ class OffSwitches(unittest.TestCase):
         self.assertEqual(rules('tls_1_3 = "on"\n', "cf.tf"), [])
 
 
+class WrongConfig(unittest.TestCase):
+    def test_draft_names_anywhere(self):
+        for t in ("ecdhCurve: 'x25519_kyber768'\n", "Groups = X25519Kyber768Draft00:X25519\n",
+                  "curves p256_kyber768\n", "key: dilithium3\n"):
+            self.assertIn("PQ-DRAFT-NAME", rules(t, "x.conf"), t)
+        self.assertEqual(rules("ecdhCurve: 'x25519_kyber768'\n", "s.js"), ["PQ-DRAFT-NAME"])
+    def test_pure_mlkem(self):
+        self.assertEqual(rules("bind :443 ssl crt site.pem curves MLKEM768\n", "haproxy.cfg"), ["PQ-MLKEM-ALONE"])
+        f = scan_text("x.cnf", "Groups = MLKEM1024\n")[0][0]
+        self.assertIn("CNSA 2.0", f["message"])
+    def test_hybrid_not_first(self):
+        self.assertEqual(rules("ssl_ecdh_curve X25519:X25519MLKEM768;\n", "nginx.conf"), ["PQ-HYBRID-NOT-FIRST"])
+    def test_mldsa_on_public_tls(self):
+        self.assertEqual(rules("ssl_certificate /etc/ssl/mldsa65-cert.pem;\n", "nginx.conf"), ["PQ-MLDSA-PUBLIC"])
+        self.assertEqual(rules("openssl req -x509 -newkey ML-DSA-65 -keyout k.pem -out c.pem\n", "mk.sh"), ["PQ-MLDSA-PUBLIC"])
+        self.assertEqual(rules("ssl_certificate /etc/ssl/ecdsa-p384.pem;\n", "nginx.conf"), [])
+
+
 class Helpers(unittest.TestCase):
     def test_classify(self):
         c = pq_misconfig.classify

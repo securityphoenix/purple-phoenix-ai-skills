@@ -160,9 +160,10 @@ def iac_default_listeners(rel, text):
                 while e < len(lines) and (not lines[e].strip() or _indent(lines[e]) > _indent(lines[hdr])):
                     e += 1
                 block = "\n".join(lines[hdr:e])
-                props = next((j for j in range(hdr + 1, e) if lines[j].strip() == "Properties:"), None)
-                top = ""  # only the direct children of Properties, not DefaultActions[].RedirectConfig
+                props = next((j for j in range(hdr + 1, e) if re.match(r"\s*Properties:\s*(#.*)?$", lines[j])), None)
+                top = block  # flow style or no Properties line: search the whole block
                 if props is not None:
+                    top = ""  # block style: only the direct children of Properties, not DefaultActions[].RedirectConfig
                     pi = _indent(lines[props])
                     child = None
                     for j in range(props + 1, e):
@@ -173,7 +174,7 @@ def iac_default_listeners(rel, text):
                         child = _indent(lines[j]) if child is None else child
                         if _indent(lines[j]) == child:
                             top += lines[j] + "\n"
-                if re.search(r"^\s*Protocol:\s*['\"]?(?:HTTPS|TLS)\b", top, re.M) and "SslPolicy" not in block:
+                if re.search(r"(?:^|[\s{,])Protocol:\s*['\"]?(?:HTTPS|TLS)\b", top, re.M) and "SslPolicy" not in block:
                     hits.append(hdr + 1)
     for n in hits:
         out.append(_f("PQ-IAC-DEFAULT-POLICY", "tls-legacy", "high", rel, n, "HTTPS/TLS listener without SslPolicy",

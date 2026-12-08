@@ -86,6 +86,22 @@ class Listeners(unittest.TestCase):
             self.assertIn("redirect", text.lower(), name)
             self.assertEqual(rules(name, text), [], name)
 
+    def test_cfn_flow_and_commented_styles_still_fire(self):
+        hdr = "Resources:\n  L:\n    Type: AWS::ElasticLoadBalancingV2::Listener\n"
+        cases = {
+            "flow props": hdr + "    Properties: {Protocol: HTTPS, Port: 443}\n",
+            "flow resource": 'Resources:\n  L: {Type: "AWS::ElasticLoadBalancingV2::Listener", Properties: {Protocol: HTTPS, Port: 443}}\n',
+            "commented header": hdr + "    Properties: # listener\n      Protocol: HTTPS\n      Port: 443\n",
+        }
+        for name, text in cases.items():
+            f = pq_repo_audit.iac_default_listeners("stack.yaml", text)
+            self.assertEqual([(x["rule"], x["severity"]) for x in f], [("PQ-IAC-DEFAULT-POLICY", "high")], name)
+
+    def test_cfn_flow_with_policy_is_clean(self):
+        text = ("Resources:\n  L:\n    Type: AWS::ElasticLoadBalancingV2::Listener\n"
+                "    Properties: {Protocol: HTTPS, Port: 443, SslPolicy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09}\n")
+        self.assertEqual(rules("stack.yaml", text), [])
+
 
 if __name__ == "__main__":
     unittest.main()

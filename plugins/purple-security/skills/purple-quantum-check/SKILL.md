@@ -82,7 +82,7 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-PROTO-CURVE` | info | secp256k1 / Brainpool / BLS12-381: ask the protocol owner. |
 | `PQ-EDGE-MANAGED` | info | A host or CDN terminates TLS. The repo cannot prove the edge. |
 
-In prose files, the rules from `PQ-GROUPS-NO-HYBRID` to `PQ-ORIGIN-LEG` run only on group lists, except `PQ-FALSE-CLAIM`, which runs on all text. The older rules (`PQ-P256-NAME`, `PQ-LEGACY-CIPHER` and so on) still run on prose. Prose files are `.md`, `.mdx`, `.markdown`, `.rst`, `.txt`,
+In prose files, the rules from `PQ-GROUPS-NO-HYBRID` to `PQ-ORIGIN-LEG` run only on group lists. `PQ-FALSE-CLAIM` runs on all text. The older rules (`PQ-P256-NAME`, `PQ-LEGACY-CIPHER` and so on) still run on prose. Prose files are `.md`, `.mdx`, `.markdown`, `.rst`, `.txt`,
 `.adoc`, `.html`, `.htm`, `.ipynb`, `.tex`, `.org`, and `.json` in a folder such as `locales` or `i18n`. A `GODEBUG` or draft-name
 match on a doc-comment line is not reported as `high`. Group lists and `//go:debug` lines are not skipped.
 

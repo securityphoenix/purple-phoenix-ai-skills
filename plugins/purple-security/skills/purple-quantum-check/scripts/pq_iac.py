@@ -3,6 +3,7 @@
 iac_policy_findings(rel, n, line): classify every AWS TLS security policy named on one line.
 iac_default_listeners(rel, text): HTTPS/TLS load balancer listeners that set no security policy.
 """
+import bisect
 import json
 import re
 
@@ -62,74 +63,218 @@ def _indent(s):
     return len(s) - len(s.lstrip())
 
 
+def _line_at(text):
+    """Offset -> 1-based line number, without recounting the text for every hit."""
+    nl = [k for k, c in enumerate(text) if c == "\n"]
+    return lambda off: bisect.bisect_left(nl, off) + 1
+
+
+def _as_list(v):
+    return v if isinstance(v, list) else [v]
+
+
+def _hcl_mask(text):
+    """Two copies of an HCL file, same length and line breaks. code: comments (#, //, /* */) blanked.
+    mask: also blanks string contents, so braces and keys inside strings do not count."""
+    code, mask, i, n = list(text), list(text), 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':  # HCL strings stay on one line
+            j = i + 1
+            while j < n and text[j] not in '"\n':
+                j += 2 if text[j] == "\\" and j + 1 < n and text[j + 1] != "\n" else 1
+            for k in range(i + 1, min(j, n)):
+                mask[k] = " "
+            i = j + 1
+            continue
+        if c == "#" or text.startswith("//", i):
+            j = text.find("\n", i)
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = j + 2 if j >= 0 else j
+        else:
+            i += 1
+            continue
+        j = n if j < 0 else j
+        for k in range(i, j):
+            if text[k] != "\n":
+                code[k] = mask[k] = " "
+        i = j
+    return "".join(code), "".join(mask)
+
+
+TF_ATTR = re.compile(r'[{}]|\b(protocol|ssl_policy)\s*=(?!=)')
+TF_TLS_VALUE = re.compile(r'\s*"(?:HTTPS|TLS)"')
+
+
+def _tf_hits(text):
+    """Terraform HCL: a listener's own arguments (brace depth 1), with comments ignored."""
+    code, mask = _hcl_mask(text)
+    stack, own = [], {}  # own: index of a block's "{" -> [(key, end of "key =")]
+    for m in TF_ATTR.finditer(mask):
+        if m.group(0) == "{":
+            stack.append(m.start())
+        elif m.group(0) == "}":
+            if stack:
+                stack.pop()
+        elif stack:
+            own.setdefault(stack[-1], []).append((m.group(1), m.end()))
+    hits, line = [], _line_at(text)
+    for m in TF_LISTENER.finditer(code):
+        args = own.get(m.end() - 1, [])
+        if any(k == "protocol" and TF_TLS_VALUE.match(code, e) for k, e in args) and not any(k == "ssl_policy" for k, _ in args):
+            hits.append(line(m.start()))
+    return hits
+
+
+def _tf_json_hits(text):
+    """Terraform JSON (.tf.json, e.g. CDKTF output). Broken JSON gives nothing."""
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return []
+    hits = []
+    for res in _as_list(doc.get("resource") if isinstance(doc, dict) else None):
+        if not isinstance(res, dict):
+            continue
+        for named in _as_list(res.get("aws_lb_listener")) + _as_list(res.get("aws_alb_listener")):
+            for name, body in (named.items() if isinstance(named, dict) else ()):
+                for a in _as_list(body):
+                    if isinstance(a, dict) and a.get("protocol") in ("HTTPS", "TLS") and "ssl_policy" not in a:
+                        hits.append(text.count("\n", 0, max(text.find(json.dumps(name)), 0)) + 1)
+    return hits
+
+
+def _cfn_json_hits(doc, text):
+    hits = []
+    res = doc.get("Resources") if isinstance(doc.get("Resources"), dict) else {}
+    for lid, r in res.items():
+        if not isinstance(r, dict) or r.get("Type") != CFN_LISTENER:
+            continue
+        p = r.get("Properties") if isinstance(r.get("Properties"), dict) else {}
+        if p.get("Protocol") in ("HTTPS", "TLS") and "SslPolicy" not in p:
+            hits.append(text.count("\n", 0, max(text.find(f'"{lid}"'), 0)) + 1)
+    return hits
+
+
+def _yaml_code(line):
+    """The line without its YAML comment (a # at the start or after white space, outside quotes)."""
+    q = None
+    for k, c in enumerate(line):
+        if q:
+            q = None if c == q else q
+        elif c in "'\"" and (k == 0 or line[k - 1] in " \t:{[,-"):
+            q = c
+        elif c == "#" and (k == 0 or line[k - 1] in " \t"):
+            return line[:k].rstrip()
+    return line
+
+
+def _flow_items(s):
+    """Top-level key -> raw value of the YAML flow mapping that starts at s[0] == '{'."""
+    items, depth, q, cur, last = {}, 0, None, [], ""
+
+    def put():
+        k, sep, v = "".join(cur).partition(":")
+        if sep:
+            items[k.strip().strip("'\"")] = v.strip()
+
+    for c in s:
+        if q:
+            q = None if c == q else q
+        elif c in "'\"" and last in ":,[{":
+            q = c
+        elif c in "{[":
+            depth += 1
+            if depth == 1:
+                last = c
+                continue
+        elif c in "}]":
+            depth -= 1
+            if depth == 0:
+                break
+        elif c == "," and depth == 1:
+            put()
+            cur, last = [], c
+            continue
+        cur.append(c)
+        if not c.isspace():
+            last = c
+    put()
+    return items
+
+
+def _tls_without_policy(props):
+    """props: Properties key -> raw value. Protocol HTTPS/TLS and no SslPolicy key."""
+    return bool(re.match(r"(?:HTTPS|TLS)\b", props.get("Protocol", "").strip("'\""))) and "SslPolicy" not in props
+
+
+CFN_YAML_TYPE = re.compile(r"Type:\s*['\"]?" + re.escape(CFN_LISTENER) + r"(?![A-Za-z0-9])")
+FLOW_START = re.compile(r"\s*(?:-\s+)?['\"]?[^\s#{\[][^{]*?['\"]?:\s*(?:&\S+\s+)?\{")
+CHILD_KEY = r"^\s*['\"]?{}['\"]?\s*:"
+
+
+def _cfn_yaml_hits(text):
+    """CloudFormation YAML. Only the listener's own Properties keys count, and comments are not config."""
+    lines, hits = [_yaml_code(l) for l in text.splitlines()], []
+    for i, l in enumerate(lines):
+        t = CFN_YAML_TYPE.search(l)
+        if not t:
+            continue
+        fm = FLOW_START.match(l)
+        if fm and fm.end() <= t.start():  # one flow mapping per resource: L: {Type: ..., Properties: {...}}
+            res = _flow_items("\n".join([l[fm.end() - 1:]] + lines[i + 1:i + 200]))
+            props = res.get("Properties", "")
+            if props.startswith("{") and _tls_without_policy(_flow_items(props)):
+                hits.append(i + 1)
+            continue
+        ind, s = _indent(l), i
+        while s > 0 and (not lines[s - 1].strip() or _indent(lines[s - 1]) >= ind):
+            s -= 1
+        hdr = max(s - 1, 0)
+        e = hdr + 1
+        while e < len(lines) and (not lines[e].strip() or _indent(lines[e]) > _indent(lines[hdr])):
+            e += 1
+        block = lines[hdr:e]
+        pblock = next((j for j in range(len(block)) if re.match(r"\s*['\"]?Properties['\"]?:\s*(?:&\S+)?\s*$", block[j])), None)
+        pflow = next((j for j in range(len(block)) if re.match(r"\s*['\"]?Properties['\"]?:\s*(?:&\S+\s+)?\{", block[j])), None)
+        if pblock is not None:  # block style: only the direct children of Properties, not DefaultActions[].RedirectConfig
+            pi, child, top = _indent(block[pblock]), None, []
+            for c in block[pblock + 1:]:
+                if not c.strip():
+                    continue
+                if _indent(c) <= pi:
+                    break
+                child = _indent(c) if child is None else child
+                if _indent(c) == child:
+                    top.append(c)
+            top = "\n".join(top)
+            fire = (re.search(CHILD_KEY.format("Protocol") + r"\s*['\"]?(?:HTTPS|TLS)\b", top, re.M)
+                    and not re.search(CHILD_KEY.format("SslPolicy"), top, re.M))
+        elif pflow is not None:  # Properties: {Protocol: HTTPS, ...}, possibly over several lines
+            fire = _tls_without_policy(_flow_items("\n".join(block[pflow:])[block[pflow].index("{"):]))
+        else:  # no Properties mapping we can read (e.g. an alias): search the whole block, as before
+            whole = re.sub(r"RedirectConfig:\s*\{[^{}]*\}", "", "\n".join(block))
+            fire = re.search(r"(?:^|[\s{,])Protocol:\s*['\"]?(?:HTTPS|TLS)\b", whole, re.M) and "SslPolicy" not in whole
+        if fire:
+            hits.append(hdr + 1)
+    return hits
+
+
 def iac_default_listeners(rel, text):
     """HTTPS/TLS listeners with no SslPolicy. AWS then applies ELBSecurityPolicy-2016-08 (TLS 1.0) for API, CloudFormation and CDK calls."""
-    out, hits = [], []
-    if rel.endswith((".tf", ".tf.json")):
-        for m in TF_LISTENER.finditer(text):
-            depth, i = 0, m.end() - 1
-            for i in range(m.end() - 1, len(text)):
-                depth += {"{": 1, "}": -1}.get(text[i], 0)
-                if depth == 0:
-                    break
-            block = text[m.start():i + 1]
-            own, d = [], 0  # keep only the listener's own arguments (brace depth 1), not default_action or redirect
-            for ch in block:
-                if ch == "{":
-                    d += 1
-                elif ch == "}":
-                    d -= 1
-                if d == 1 and ch != "{":
-                    own.append(ch)
-            own = "".join(own)
-            if re.search(r'\bprotocol\s*=\s*"(?:HTTPS|TLS)"', own) and "ssl_policy" not in block:
-                hits.append(text.count("\n", 0, m.start()) + 1)
+    if rel.endswith(".tf.json"):
+        hits = _tf_json_hits(text)
+    elif rel.endswith(".tf"):
+        hits = _tf_hits(text)
     elif CFN_LISTENER in text:
         try:
             doc = json.loads(text)
         except ValueError:
             doc = None
-        if isinstance(doc, dict):
-            res = doc.get("Resources") if isinstance(doc.get("Resources"), dict) else {}
-            for lid, r in res.items():
-                if not isinstance(r, dict) or r.get("Type") != CFN_LISTENER:
-                    continue
-                p = r.get("Properties") if isinstance(r.get("Properties"), dict) else {}
-                if p.get("Protocol") in ("HTTPS", "TLS") and "SslPolicy" not in p:
-                    hits.append(text.count("\n", 0, max(text.find(f'"{lid}"'), 0)) + 1)
-        else:
-            lines = text.splitlines()
-            for i, l in enumerate(lines):
-                if not re.search(r"Type:\s*['\"]?" + re.escape(CFN_LISTENER), l):
-                    continue
-                ind, s = _indent(l), i
-                while s > 0 and (not lines[s - 1].strip() or _indent(lines[s - 1]) >= ind):
-                    s -= 1
-                hdr = max(s - 1, 0)
-                e = hdr + 1
-                while e < len(lines) and (not lines[e].strip() or _indent(lines[e]) > _indent(lines[hdr])):
-                    e += 1
-                block = "\n".join(lines[hdr:e])
-                props = next((j for j in range(hdr + 1, e) if re.match(r"\s*Properties:\s*(#.*)?$", lines[j])), None)
-                top = block  # flow style or no Properties line: search the whole block
-                if props is not None:
-                    top = ""  # block style: only the direct children of Properties, not DefaultActions[].RedirectConfig
-                    pi = _indent(lines[props])
-                    child = None
-                    for j in range(props + 1, e):
-                        if not lines[j].strip():
-                            continue
-                        if _indent(lines[j]) <= pi:
-                            break
-                        child = _indent(lines[j]) if child is None else child
-                        if _indent(lines[j]) == child:
-                            top += lines[j] + "\n"
-                top = re.sub(r"RedirectConfig:\s*\{[^{}]*\}", "", top)  # a flow-style redirect action is not the listener's protocol
-                lead = r"^\s*" if props is not None else r"(?:^|[\s{,])"  # block Properties: Protocol must be its own child key
-                if re.search(lead + r"Protocol:\s*['\"]?(?:HTTPS|TLS)\b", top, re.M) and "SslPolicy" not in block:
-                    hits.append(hdr + 1)
-    for n in hits:
-        out.append(_f("PQ-IAC-DEFAULT-POLICY", "tls-legacy", "high", rel, n, "HTTPS/TLS listener without SslPolicy",
-                      "Load balancer listener sets no security policy. AWS then uses ELBSecurityPolicy-2016-08 (TLS 1.0, no post-quantum).",
-                      f"Set ssl_policy / SslPolicy to {GOOD_ELB}."))
-    return out
+        hits = _cfn_json_hits(doc, text) if isinstance(doc, dict) else _cfn_yaml_hits(text)
+    else:
+        hits = []
+    return [_f("PQ-IAC-DEFAULT-POLICY", "tls-legacy", "high", rel, n, "HTTPS/TLS listener without SslPolicy",
+               "Load balancer listener sets no security policy. AWS then uses ELBSecurityPolicy-2016-08 (TLS 1.0, no post-quantum).",
+               f"Set ssl_policy / SslPolicy to {GOOD_ELB}.") for n in hits]

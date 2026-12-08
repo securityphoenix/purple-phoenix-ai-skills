@@ -1,12 +1,15 @@
-"""Tests for the load balancer listener rule in scripts/pq_repo_audit.py. Run: python3 -I test_iac.py"""
+"""Tests for the AWS IaC checks in scripts/pq_iac.py (via pq_repo_audit). Run: python3 -I test_iac.py"""
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 import pq_repo_audit  # noqa: E402
+import pq_iac  # noqa: E402
 
 TF_REDIRECT = '''resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.web.arn
@@ -114,6 +117,66 @@ class Listeners(unittest.TestCase):
         text = ("Resources:\n  L:\n    Type: AWS::ElasticLoadBalancingV2::Listener\n"
                 "    Properties: {Protocol: HTTPS, Port: 443, SslPolicy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09}\n")
         self.assertEqual(rules("stack.yaml", text), [])
+
+
+HIGH = [("PQ-IAC-DEFAULT-POLICY", "high")]
+
+
+def hits(rel, text):
+    return [(x["rule"], x["severity"], x["line"]) for x in pq_repo_audit.iac_default_listeners(rel, text)]
+
+
+def sevs(rel, text):
+    return [(x["rule"], x["severity"]) for x in pq_repo_audit.iac_default_listeners(rel, text)]
+
+
+class ReviewPR4(unittest.TestCase):
+    def test_tf_json_listeners(self):  # 4845286887, 4845369102
+        web = '{"resource":{"aws_lb_listener":{"web":{"protocol":"HTTPS","port":443}}}}'
+        self.assertEqual(sevs("main.tf.json", web), HIGH)
+        self.assertEqual(sevs("cdk.tf.json", web.replace('"port"', '"ssl_policy": "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09", "port"')), [])
+        redir = ('{"resource":{"aws_lb_listener":{"h":{"protocol":"HTTP","default_action":[{"type":"redirect",'
+                 '"redirect":[{"protocol":"HTTPS","port":"443","status_code":"HTTP_301"}]}]}}}}')
+        self.assertEqual(sevs("main.tf.json", redir), [])
+        self.assertEqual(sevs("main.tf.json", '{"resource":[{"aws_lb_listener":{"w":[{"protocol":"TLS"}]}}]}'), HIGH)
+        multi = '{\n  "resource": {\n    "aws_alb_listener": {\n      "api": {\n        "protocol": "HTTPS"\n      }\n    }\n  }\n}\n'
+        self.assertEqual(hits("main.tf.json", multi), [("PQ-IAC-DEFAULT-POLICY", "high", 4)])
+        self.assertEqual(sevs("main.tf.json", '{"resource": {"aws_lb_listener": '), [])  # broken JSON: nothing, no HCL fallback
+
+    def test_hcl_comments(self):  # 4845286949, TF half of 4845369118
+        self.assertEqual(sevs("main.tf", TF_HTTPS.replace('"HTTPS"\n', '"HTTPS"\n  # ssl_policy intentionally omitted\n')), HIGH)
+        self.assertEqual(sevs("main.tf", TF_HTTPS.replace('"HTTPS"\n', '"HTTPS"\n  // TODO: set ssl_policy\n')), HIGH)
+        self.assertEqual(sevs("main.tf", "".join("# " + l + "\n" for l in TF_HTTPS.splitlines())), [])
+        self.assertEqual(sevs("main.tf", "/*\n" + TF_HTTPS + "*/\n"), [])
+        self.assertEqual(sevs("main.tf", TF_HTTPS.replace('  protocol          = "HTTPS"', '  # protocol = "HTTPS"\n  protocol = "HTTP"')), [])
+        # a comment marker inside a string is not a comment; a real policy still counts
+        self.assertEqual(sevs("main.tf", TF_HTTPS.replace('"HTTPS"\n', '"HTTPS"\n  ssl_policy = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" # ok\n')), [])
+        self.assertEqual(hits("main.tf", 'locals { a = "x # y" }\n' + TF_HTTPS), [("PQ-IAC-DEFAULT-POLICY", "high", 2)])
+
+    def test_cfn_yaml_comment_is_not_a_policy(self):  # 4845287118, YAML half of 4845369118
+        self.assertEqual(sevs("stack.yaml", CFN_HTTPS.replace("Protocol: HTTPS\n", "Protocol: HTTPS # SslPolicy intentionally omitted\n")), HIGH)
+        self.assertEqual(sevs("stack.yaml", CFN_HTTPS.replace("Protocol: HTTPS\n", "Protocol: HTTPS\n      # SslPolicy: TODO\n")), HIGH)
+        self.assertEqual(sevs("stack.yaml", CFN_HTTPS + "      Tags:\n        - Key: SslPolicy\n          Value: none\n"), HIGH)
+        self.assertEqual(sevs("stack.yaml", CFN_HTTPS.replace("Protocol: HTTPS\n", "Protocol: HTTPS\n      SslPolicy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09\n")), [])
+        # PRR-017: a comment line at or below the Properties indent no longer ends the child scan
+        hdr = "Resources:\n  L:\n    Type: AWS::ElasticLoadBalancingV2::Listener\n    Properties:\n"
+        for c in ("    # https listener\n", "          # note\n"):
+            self.assertEqual(sevs("stack.yaml", hdr + c + "      Protocol: HTTPS\n"), HIGH, c)
+
+    def test_cfn_flow_resources_are_scoped(self):  # 4845287036
+        t = "AWS::ElasticLoadBalancingV2::Listener"
+        L = "  L: {Type: %s, Properties: {Protocol: HTTPS, Port: 443}}\n" % t
+        M = "  M: {Type: %s, Properties: {Protocol: HTTPS, Port: 443, SslPolicy: %s}}\n" % (t, pq_iac.GOOD_ELB)
+        self.assertEqual(hits("stack.yaml", "Resources:\n" + L + M), [("PQ-IAC-DEFAULT-POLICY", "high", 2)])
+        self.assertEqual(hits("stack.yaml", "Resources:\n" + M + L), [("PQ-IAC-DEFAULT-POLICY", "high", 3)])
+        http_l = L.replace("HTTPS, Port: 443", "HTTP, Port: 80")
+        self.assertEqual(hits("stack.yaml", "Resources:\n" + http_l + M.replace(", SslPolicy: " + pq_iac.GOOD_ELB, "")),
+                         [("PQ-IAC-DEFAULT-POLICY", "high", 3)])
+        # a policy name that is a value, not a Properties key, does not count
+        self.assertEqual(sevs("stack.yaml", "Resources:\n  L: {Type: %s, Properties: {Protocol: TLS, Tags: [{Key: SslPolicy}]}}\n" % t), HIGH)
+        # multi-line flow resource
+        self.assertEqual(hits("stack.yaml", "Resources:\n  L: {Type: %s,\n      Properties: {Protocol: HTTPS}}\n  M: {Type: %s}\n" % (t, t)),
+                         [("PQ-IAC-DEFAULT-POLICY", "high", 2)])
 
 
 if __name__ == "__main__":

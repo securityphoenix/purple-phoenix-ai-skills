@@ -44,14 +44,14 @@ Where it looks, in the order crypto hides from a dependency scan:
    and AWS TLS security policies in Terraform and CloudFormation (YAML or JSON): ELB `ssl_policy` / `SslPolicy`,
    CloudFront `minimum_protocol_version` / `MinimumProtocolVersion`, API Gateway `security_policy` / `SecurityPolicy`,
    ACM `key_algorithm` / `KeyAlgorithm`. An HTTPS or TLS listener with no policy is flagged, because AWS then
-   applies `ELBSecurityPolicy-2016-08` (TLS 1.0, no post-quantum)
+   applies `ELBSecurityPolicy-2016-08` (TLS 1.0, no post-quantum). An HTTP listener that only redirects to HTTPS is not flagged.
 2. Hosting/CDN files (`vercel.json`, `netlify.toml`, `wrangler.toml`, `.htaccess`) → flags `PQ-EDGE-MANAGED`: run Step 2
 3. Service auth: `ES256` JWTs, key generation sizes
 4. Committed certificates: parsed with the `openssl` CLI when present → P-256 **CA** = `deadline`
 5. Committed private keys → `critical` (the value is never printed)
 6. Application code constants (curve names, `modulusLength`, `ssh-keygen -t`)
-7. Post-quantum set the wrong way: group lists, `GODEBUG`, TLS max version, draft names, runtime versions,
-   edge-to-origin hops, false claims
+7. Post-quantum set the wrong way: group lists (including `-Djdk.tls.namedGroups` in `JAVA_OPTS`, Dockerfile `ENV` and
+   k8s `value:`), Go switches, TLS max version, draft names, runtime versions, edge-to-origin hops, false claims
 
 | Rule | Severity | Means |
 |---|---|---|
@@ -69,10 +69,10 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-RSA-2048` | low | Fine today. Use RSA-3072 for new roots. Do not panic-rotate. |
 | `PQ-ED25519`, `PQ-X25519-ALONE`, `PQ-SSH-KEY` | low | Classical. No new long-lived dependencies; offer the hybrid. |
 | `PQ-NO-HYBRID` | low | TLS config present, no `X25519MLKEM768` anywhere. |
-| `PQ-GROUPS-NO-HYBRID` | medium | An explicit group or curve list has no hybrid entry. The server cannot negotiate post-quantum. |
-| `PQ-MLKEM-DISABLED` | high | `GODEBUG` has `tlsmlkem=0` or `tlskyber=0`. Go turns its default hybrid off. |
+| `PQ-GROUPS-NO-HYBRID` | medium | An explicit group or curve list has no hybrid entry. The server cannot negotiate post-quantum. A `Groups =` line counts only when it names a known group. |
+| `PQ-MLKEM-DISABLED` | high | Go has `tlsmlkem=0` or `tlskyber=0`. Go turns its default hybrid off. Four forms: a `GODEBUG` line, `//go:debug` in code, a `godebug` block in `go.mod`, and a k8s `name: GODEBUG` with `value:` on the next line. |
 | `PQ-TLS13-OFF` | medium | Maximum TLS version is below 1.3, or the protocol list has no TLS 1.3. Hybrid key exchange needs TLS 1.3. |
-| `PQ-DRAFT-NAME` | high | A Kyber or Dilithium draft name, on any line. Chrome 131 removed `X25519Kyber768Draft00`. Use `X25519MLKEM768`. |
+| `PQ-DRAFT-NAME` | high | A draft TLS group name (such as `X25519Kyber768Draft00`) or a `dilithium2/3/5` value. Chrome 131 removed the draft. Use `X25519MLKEM768`. A library, import or package name with Kyber in it is `info`. |
 | `PQ-MLKEM-ALONE` | medium | A group list with pure `MLKEM512/768/1024` and no hybrid. Many clients offer only the hybrid. |
 | `PQ-HYBRID-NOT-FIRST` | low | A classical group comes before the first hybrid group. Put the hybrid first. |
 | `PQ-MLDSA-PUBLIC` | medium | A TLS server certificate or key names ML-DSA. Browsers do not trust ML-DSA chains on public TLS. |
@@ -81,6 +81,10 @@ Where it looks, in the order crypto hides from a dependency scan:
 | `PQ-FALSE-CLAIM` | low | Text, a comment or a `.md` file calls a classical algorithm quantum-safe, quantum-resistant or quantum-proof. Judged per sentence. A sentence with a negation is skipped. |
 | `PQ-PROTO-CURVE` | info | secp256k1 / Brainpool / BLS12-381: ask the protocol owner. |
 | `PQ-EDGE-MANAGED` | info | A host or CDN terminates TLS. The repo cannot prove the edge. |
+
+Prose files skip the rules above, except `PQ-FALSE-CLAIM` and group lists. Prose files are `.md`, `.mdx`, `.markdown`, `.rst`, `.txt`,
+`.adoc`, `.html`, `.htm`, `.ipynb`, `.tex`, `.org`, and `.json` in a folder such as `locales` or `i18n`. A high-severity rule
+also skips doc-comment lines.
 
 A text match is a lead, not proof. For every `medium` finding, read the cited `file:line` and state what the key does
 (CA, leaf, key exchange, token signing) before you report it. Do not report `P-256` in a comment or a test as a live risk.

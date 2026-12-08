@@ -111,7 +111,7 @@ def main():
         for x in result["actions"]:
             print(f"  ACTION [{x['status']}] {x['what']} - {x['by']}")
         if d.get("probe", {}).get("mlkem") is False:
-            print("  NOTE: probe runtime lacks ML-KEM; PQ groups are 'unknown', not 'absent'. Use Node 22+/24.")
+            print("  NOTE: probe runtime lacks ML-KEM; PQ groups are 'unknown', not 'absent'. Use Node 22.20+ or 24.5+.")
     sys.exit(3 if bad else 0)
 
 

@@ -20,42 +20,77 @@ def is_prose(rel):
     return low.endswith(".json") and any(p in PROSE_JSON_DIRS for p in parts[:-1])
 
 
-class DocTracker:
-    """Feed every line in order to step(). It is True for a line that is a doc comment:
-    it starts with `*`, `/*` or `<!--`, lies in a `/* ... */` block, or in a Python docstring."""
+MAX_BLOCK = 200  # an unclosed `/*` stops counting as a block after this many lines
 
-    def __init__(self, rel):
+
+class DocTracker:
+    """Feed every line in order to step(). It is True for a line that holds only a comment:
+    `<!--`, a leading `*` (C-like files), a `/* ... */` block, or a Python docstring.
+    Code on the same line after a closed comment makes the line code. A `/*` opens a block that
+    spans lines only in C-like files, outside quotes and `//` comments, and only when a later
+    line has a `*/`; the block ends by itself after MAX_BLOCK lines."""
+
+    def __init__(self, rel, lines):
         low = rel.lower()
         self.clike = low.endswith(C_LIKE)
         self.py = low.endswith((".py", ".pyi"))
         self.block = False
         self.quote = None
+        self.n = -1
+        self.start = 0
+        self.last_close = max([k for k, ln in enumerate(lines) if "*/" in ln] or [-1])
+
+    def _scan(self, line, j):
+        """Skip comments from index j. Return (comment_seen, code_seen)."""
+        seen = code = False
+        q = None
+        while j < len(line):
+            c = line[j]
+            if q:
+                code = True
+                j += 2 if c == "\\" else 1
+                q = None if c == q else q
+            elif line.startswith("/*", j):
+                end = line.find("*/", j + 2)
+                seen = True
+                if end < 0:
+                    if self.clike and self.last_close > self.n:
+                        self.block, self.start = True, self.n
+                    break
+                j = end + 2
+            elif self.clike and line.startswith("//", j):
+                break
+            elif c in "\"'`" and self.clike:
+                q, code, j = c, True, j + 1
+            elif c == "\\" and self.clike:
+                code, j = True, j + 2
+            else:
+                code = code or not c.isspace()
+                if not self.clike and not c.isspace():
+                    break  # other files: only comments at the start of the line count
+                j += 1
+        return seen, code
 
     def step(self, line):
+        self.n += 1
         s = line.strip()
-        doc = s.startswith(("*", "<!--"))
-        rest = line
         if self.quote:
             if self.quote in line:
                 self.quote = None
             return True
+        doc, j = s.startswith("<!--") or (self.clike and s.startswith("*")), 0
+        if self.block and self.n - self.start > MAX_BLOCK:
+            self.block = False
         if self.block:
-            doc = True
             end = line.find("*/")
             if end < 0:
                 return True
-            self.block, rest = False, line[end + 2:]
-        while True:
-            i = rest.find("/*")
-            before = rest[:i]
-            if i < 0 or (before.strip() and (not self.clike or before.count('"') % 2 or before.count("'") % 2)):
-                break
-            doc = doc or not before.strip()
-            end = rest.find("*/", i + 2)
-            if end < 0:
-                self.block = self.clike  # only C-like files open a block that spans lines
-                break
-            rest = rest[end + 2:]
+            self.block, j, doc = False, end + 2, True
+        seen, code = self._scan(line, j)
+        if (seen or doc) and not code:
+            doc = True
+        elif code and not (self.clike and s.startswith("*") and "*/" not in s):
+            doc = False
         if self.py and s[:3] in ('"""', "'''"):
             doc = True
             if s[3:].find(s[:3]) < 0:

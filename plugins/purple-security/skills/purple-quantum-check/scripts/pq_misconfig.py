@@ -466,7 +466,7 @@ def scan_text(rel, text):
     out, owned = [], set()
     lines = split_lines(text)
     prose = is_prose(rel)  # prose: claim and group-list rules only
-    st, docs = {}, DocTracker(rel)
+    st, docs = {}, DocTracker(rel, lines)
     for first, toks, cov in list_blocks(text):
         owned |= cov
         out.extend(_judge(rel, first, lines[first - 1].strip(), toks))

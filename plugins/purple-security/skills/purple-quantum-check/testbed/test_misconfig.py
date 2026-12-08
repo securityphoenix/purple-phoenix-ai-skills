@@ -226,6 +226,18 @@ class FalsePositives(unittest.TestCase):
                  ("x.go", '/* c */\nvar x = "X25519Kyber768Draft00"\n')]
         for rel, t in cases:
             self.assertTrue([f for f in no_high(t, rel)], (rel, t))
+    def test_fake_openers_and_same_line_code_stay_high(self):
+        g, o = "GODEBUG=tlsmlkem=0\n", 'os.Setenv("GODEBUG","tlsmlkem=0")\n'
+        cases = [("x.go", "// see /* foo\n" + g), ("x.go", "x := 1 // glob /*\n" + g), ("x.go", "p := `/*`\n" + o),
+                 ("x.js", "const r = /a\\/*b/\n" + o), ("x.go", "/* open\n" + g), ("x.js", "/* open\n" + o),
+                 ("x.go", "/* x */ " + g), ("x.go", "/* x */ " + o), ("x.go", "/* a */ /* b */ " + g),
+                 ("x.go", "/* a\n b */ " + g), ("x.go", "/*\n */ " + g), ("x.sh", "* " + g), ("x.yaml", "* " + g),
+                 ("Dockerfile", "RUN a \\\n  * ; " + g)]
+        for rel, t in cases:
+            self.assertTrue(no_high(t, rel), (rel, t))
+    def test_unclosed_block_ends_after_200_lines(self):
+        t = "/* open\n" + "x\n" * 205 + "GODEBUG=tlsmlkem=0\n/* y */\n"
+        self.assertTrue(no_high(t, "x.go"))
     def test_json_outside_locale_dirs_stays_code(self):
         self.assertTrue(no_high('{"a": "X25519Kyber768Draft00"}\n', "package.json"))
         self.assertTrue(no_high('GODEBUG=tlsmlkem=0\n', "config/app.json"))

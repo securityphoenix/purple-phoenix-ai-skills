@@ -50,8 +50,8 @@ Where it looks, in the order crypto hides from a dependency scan:
 4. Committed certificates: parsed with the `openssl` CLI when present → P-256 **CA** = `deadline`
 5. Committed private keys → `critical` (the value is never printed)
 6. Application code constants (curve names, `modulusLength`, `ssh-keygen -t`)
-7. Post-quantum set the wrong way: group lists (including `-Djdk.tls.namedGroups` in `JAVA_OPTS`, Dockerfile `ENV` and
-   k8s `value:`), Go switches, TLS max version, draft names, runtime versions, edge-to-origin hops, false claims
+7. Post-quantum set the wrong way: group lists (including `-Djdk.tls.namedGroups` in `JAVA_OPTS`, `.env`, Dockerfile `ENV`, compose lists, systemd
+   `Environment=`, Maven `<argLine>`, k8s `value:` and `System.setProperty`), Go switches, TLS max version, draft names, runtime versions, edge-to-origin hops, false claims
 
 | Rule | Severity | Means |
 |---|---|---|

@@ -33,6 +33,29 @@ class GroupLists(unittest.TestCase):
         self.assertEqual(rules('value: "-Djdk.tls.namedGroups=x25519,secp256r1"\n', "deploy.yaml"), bad)
         self.assertEqual(rules("-Djdk.tls.namedGroups=X25519MLKEM768,x25519\n", "jvm.options"), [])
         self.assertEqual(rules("-Djdk.tls.namedGroups=$GROUPS\n", "jvm.options"), [])
+    def test_java_property_after_equals_or_gt(self):
+        bad = ["PQ-GROUPS-NO-HYBRID"]
+        v = "-Djdk.tls.namedGroups=x25519,secp256r1"
+        self.assertEqual(rules("JAVA_TOOL_OPTIONS=" + v + "\n", "runtime.env"), bad)
+        self.assertEqual(rules("JAVA_OPTS=" + v + "\n", ".env"), bad)
+        self.assertEqual(rules("ENV JAVA_OPTS=" + v + "\n", "Dockerfile"), bad)
+        self.assertEqual(rules("    - JAVA_OPTS=" + v + "\n", "docker-compose.yml"), bad)
+        self.assertEqual(rules('Environment="JAVA_OPTS=' + v + '"\n', "app.service"), bad)
+        self.assertEqual(rules("<argLine>" + v + "</argLine>\n", "pom.xml"), bad)
+        self.assertEqual(rules("jdk.tls.namedGroups = x25519, secp256r1\n", "java.security"), bad)
+        self.assertEqual(rules('System.setProperty("jdk.tls.namedGroups", "x25519,secp256r1");\n', "App.java"), bad)
+
+    def test_java_property_after_equals_clean_cases(self):
+        h = "-Djdk.tls.namedGroups=X25519MLKEM768,x25519"
+        self.assertEqual(rules("JAVA_OPTS=" + h + "\n", ".env"), [])
+        self.assertEqual(rules("<argLine>" + h + "</argLine>\n", "pom.xml"), [])
+        self.assertEqual(rules("JAVA_OPTS=-Djdk.tls.namedGroups=$GROUPS\n", ".env"), [])
+        self.assertEqual(rules("JAVA_OPTS=-Djdk.tls.namedGroups=${GROUPS}\n", ".env"), [])
+        self.assertEqual(rules("#JAVA_OPTS=-Djdk.tls.namedGroups=x25519,secp256r1\n", ".env"), [])
+        self.assertEqual(rules("Set JAVA_OPTS=-Djdk.tls.namedGroups=<your groups> to pin groups.\nThe `-Djdk.tls.namedGroups` flag sets them.\n", "README.md"), [])
+        self.assertEqual(rules("JAVA_OPTS=-Djdk.tls.NamedGroups=x25519,secp256r1\n", ".env"), [])
+        self.assertEqual(rules('System.setProperty("jdk.tls.namedGroups", "X25519MLKEM768,x25519");\n', "App.java"), [])
+
     def test_go_multiline_block(self):
         go = "cfg := &tls.Config{\n  CurvePreferences: []tls.CurveID{\n    tls.X25519,\n    tls.CurveP256,\n  },\n}\n"
         found, owned = scan_text("s.go", go)
